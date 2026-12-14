@@ -15,6 +15,9 @@ start.bat --no-browser    启动但不弹浏览器（刷新已有标签页）
 
 stop.bat                  停止服务（端口 9005）
 stop.bat check            只看服务是否在运行，不结束
+
+restart.bat               一键重启：先结束占用 9005 的旧实例，再干净拉起（不会卡在问答上）
+restart.bat check         只看状态，不动进程
 ```
 
 手动方式：

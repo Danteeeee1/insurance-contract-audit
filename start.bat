@@ -26,6 +26,29 @@ echo   本机离线运行  ·  合同原文不出本机  ·  端口 %PORT%
 echo ==================================================================
 echo.
 
+rem ================= 准备 · 首次运行初始化（不是原来的 4 步之一）=================
+rem 原因：Streamlit 首次运行若找不到 %USERPROFILE%\.streamlit\credentials.toml，
+rem       且未开 headless，会在控制台交互式索要邮箱；读不到输入时直接以退出码 -1 中止，
+rem       表现为"服务异常退出"，双击启动因此失败。这里先把空邮箱配置写进去，彻底规避。
+set "STREAM_CFG=%USERPROFILE%\.streamlit"
+set "FORCE_HEADLESS="
+echo [准备] 检查 Streamlit 首次运行配置...
+if exist "%STREAM_CFG%\credentials.toml" (
+    echo   OK   已有 credentials.toml，不会索要邮箱
+) else (
+    if not exist "%STREAM_CFG%" mkdir "%STREAM_CFG%" >nul 2>nul
+    >  "%STREAM_CFG%\credentials.toml"  echo [general]
+    >> "%STREAM_CFG%\credentials.toml"  echo email = ""
+    if exist "%STREAM_CFG%\credentials.toml" (
+        echo   OK   已写入空邮箱配置，跳过首次运行提问
+    ) else (
+        echo   [提示] 无法写入 %STREAM_CFG%\credentials.toml
+        echo          改为无头模式启动（浏览器由本脚本打开）
+        set "FORCE_HEADLESS=1"
+    )
+)
+echo.
+
 rem ================= 1/4 项目文件 =================
 echo [1/4] 检查项目文件...
 set "MISSING="
@@ -106,12 +129,27 @@ echo   停止服务： 在本窗口按 Ctrl+C，或直接关闭本窗口
 echo   安全说明： 仅监听 127.0.0.1，局域网内其他机器无法访问
 echo.
 echo --------------------------------------------------------------
-"%PYPATH%" -m streamlit run app.py --server.port %PORT% --server.address 127.0.0.1 --server.headless %NOBROWSER% --server.fileWatcherType none
+rem 无头模式的选择：
+rem   默认 headless=false（保持 Streamlit 自己弹浏览器，兼容原有体验）；
+rem   只有 credentials.toml 写不进去时才强制 headless=true，并由脚本延时拉起浏览器，
+rem   否则就会重新退回"索要邮箱 -> 退出码 -1"的老坑。
+set "HEADLESS=%NOBROWSER%"
+if defined FORCE_HEADLESS (
+    set "HEADLESS=true"
+    start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 6; Start-Process 'http://localhost:%PORT%'" >nul 2>nul
+)
+"%PYPATH%" -m streamlit run app.py --server.port %PORT% --server.address 127.0.0.1 --server.headless %HEADLESS% --server.fileWatcherType none
 set "RC=%errorlevel%"
 echo --------------------------------------------------------------
 echo.
 if not "%RC%"=="0" (
     echo [错误] 服务异常退出，退出码 %RC%
+    if "%RC%"=="-1" (
+        echo        退出码 -1 = Streamlit 在交互式提问后拿不到输入（典型是首次运行索要邮箱）。
+        echo        本脚本已会自动写 credentials.toml 规避；若仍出现，请手动执行下面两行：
+        echo          mkdir "%USERPROFILE%\.streamlit" 2^>nul
+        echo          ^(echo [general]^& echo email = ""^) ^> "%USERPROFILE%\.streamlit\credentials.toml"
+    )
     echo        请查看上方日志。常见原因：端口被抢占、app.py 报错、依赖损坏。
     echo        排查命令： "%PYPATH%" tools\selftest.py --no-ocr
 ) else (
