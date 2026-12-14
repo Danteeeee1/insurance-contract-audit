@@ -1,9 +1,10 @@
-# 统一换行处理：源码用 LF，Windows 批处理必须保持 CRLF
+# 统一换行处理：源码用 LF；Windows 批处理按原样（CRLF）存储，
+# 保证 git clone 与 GitHub 下载 ZIP 两种方式拿到的 .bat 都是 CRLF，可直接双击
 * text=auto eol=lf
 
-*.bat text eol=crlf
-*.cmd text eol=crlf
-*.ps1 text eol=crlf
+*.bat -text
+*.cmd -text
+*.ps1 -text
 
 *.pdf binary
 *.png binary
