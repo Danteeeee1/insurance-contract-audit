@@ -44,6 +44,9 @@ WHITE = (1, 1, 1)
 
 DOC_TITLE = "保险合同条款智能预审助手"
 
+# 项目成员（封面署名；与 README 团队成员一致）
+TEAM = ["刘宗佑", "乔昱皓", "曹敬雨"]
+
 # 行首禁则：这些字符不允许出现在行首（中文排版避头尾）
 NO_START = set("。，、；：？！）】》」』〕｝”’%~～·…")
 # 行尾禁则：这些字符不允许落在行尾，否则会与后续内容割裂
@@ -389,6 +392,8 @@ def build(path: str):
                   color=(0.78, 0.86, 0.95))
     p.insert_text((M_L, 152), f"Version {VERSION[1:]}   ·   {DATE}", fontsize=8.8,
                   fontname="myr", color=(0.62, 0.74, 0.88))
+    p.insert_text((M_L, 134), "项目成员：" + " · ".join(TEAM), fontsize=10.4,
+                  fontname="myb", color=(0.86, 0.91, 0.97))
 
     doc.y = 214
     doc.text("把「合同是否符合法律规范」与「业务员说的在条款里有没有依据」两件事，"
