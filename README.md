@@ -6,11 +6,15 @@
 ## 快速开始（Windows）
 
 **双击 `start.bat` 即可**：自动找可用解释器 → 检查端口 → 起服务 → 打开 http://localhost:9005
+**要关掉就双击 `stop.bat`**：只结束占用 9005 的 python 进程，不误杀其他程序。
 
 ```
 start.bat                 正常启动（自动打开浏览器）
 start.bat check           只做环境体检，不启动
 start.bat --no-browser    启动但不弹浏览器（刷新已有标签页）
+
+stop.bat                  停止服务（端口 9005）
+stop.bat check            只看服务是否在运行，不结束
 ```
 
 手动方式：
@@ -20,6 +24,7 @@ python -m pip install -r requirements.txt   # 首次安装依赖
 python tools/check_env.py                   # 环境体检：逐项报告能否运行
 python tools/selftest.py                    # 回归自测：该抓的抓到、不该报的不报
 streamlit run app.py --server.port 9005     # → http://localhost:9005
+python tools/stop_server.py                 # 停止服务（--check 只看状态）
 ```
 
 > **本机实测**：系统默认 `python` 是 3.14 且**未装依赖**，`start.bat` 会自动跳过它，改用
@@ -107,6 +112,7 @@ insurance_audit/
 ├─ tools/
 │  ├─ run_cli.py              # 命令行批处理（可集成到现有审查流程）
 │  ├─ check_env.py            # 环境体检：解释器/依赖/端口/资源逐项诊断
+│  ├─ stop_server.py          # 停止服务（先校验进程身份，避免误杀）
 │  ├─ selftest.py             # 回归自测（三份样例，含 OCR 用例）
 │  └─ gen_docs.py             # 由 YAML 生成法规依据索引（文档与系统同源）
 └─ docs/
