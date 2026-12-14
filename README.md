@@ -117,9 +117,11 @@ insurance_audit/
 │  ├─ check_env.py            # 环境体检：解释器/依赖/端口/资源逐项诊断
 │  ├─ stop_server.py          # 停止服务（先校验进程身份，避免误杀）
 │  ├─ selftest.py             # 回归自测（三份样例，含 OCR 用例）
-│  └─ gen_docs.py             # 由 YAML 生成法规依据索引（文档与系统同源）
+│  ├─ gen_docs.py             # 由 YAML 生成法规依据索引（文档与系统同源）
+│  └─ make_intro_pdf.py       # 生成项目简介 PDF（数据实时读 YAML，5 页 A4）
 └─ docs/
    ├─ 法规依据索引.md           # 可交付的法规出处清单（分险种 + 全文附录）
+   ├─ 项目简介_…_v0.1.pdf       # 项目简介（5 页 A4，对外汇报/交接用）
    ├─ 预审意见书_sample_....md  # 实际输出样例
    └─ 审查台账_sample_....csv
 ```
