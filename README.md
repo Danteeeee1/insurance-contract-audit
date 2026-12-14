@@ -5,12 +5,12 @@
 
 ## 快速开始（Windows）
 
-**双击 `启动.bat` 即可**：自动找可用解释器 → 检查端口 → 起服务 → 打开 http://localhost:9005
+**双击 `start.bat` 即可**：自动找可用解释器 → 检查端口 → 起服务 → 打开 http://localhost:9005
 
 ```
-启动.bat                 正常启动（自动打开浏览器）
-启动.bat check           只做环境体检，不启动
-启动.bat --no-browser    启动但不弹浏览器（刷新已有标签页）
+start.bat                 正常启动（自动打开浏览器）
+start.bat check           只做环境体检，不启动
+start.bat --no-browser    启动但不弹浏览器（刷新已有标签页）
 ```
 
 手动方式：
@@ -22,7 +22,7 @@ python tools/selftest.py                    # 回归自测：该抓的抓到、�
 streamlit run app.py --server.port 9005     # → http://localhost:9005
 ```
 
-> **本机实测**：系统默认 `python` 是 3.14 且**未装依赖**，`启动.bat` 会自动跳过它，改用
+> **本机实测**：系统默认 `python` 是 3.14 且**未装依赖**，`start.bat` 会自动跳过它，改用
 > `%USERPROFILE%\.workbuddy\binaries\python\versions\3.13.12\python.exe`（依赖已齐全，无需再装）。
 > 换机器部署时建议 `python -m venv .venv` 装依赖，脚本会优先使用 `.venv`。
 > 系统 Python 若为 3.14，`onnxruntime` / `opencv` 可能暂无预编译包，建虚拟环境请用 3.12 / 3.13。

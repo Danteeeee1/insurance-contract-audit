@@ -7,7 +7,7 @@
     python tools/check_env.py           # 完整自检
     python tools/check_env.py --quiet   # 只输出结论
 
-设计目的：启动.bat 只能做粗粒度判断（能不能 import），
+设计目的：start.bat 只能做粗粒度判断（能不能 import），
 本脚本给出可解释的逐项体检结果，便于排查"双击没反应"这类问题。
 """
 from __future__ import annotations
@@ -82,7 +82,7 @@ def probe_python(exe: str) -> Tuple[bool, str]:
 
 
 def candidate_pythons() -> List[str]:
-    """按启动.bat 的先后顺序列出候选解释器，去重保序。"""
+    """按 start.bat 的先后顺序列出候选解释器，去重保序。"""
     cands: List[str] = []
     env_one = os.environ.get("INSAUDIT_PY", "").strip()
     if env_one:
@@ -187,7 +187,7 @@ def main() -> int:
     else:
         if not args.quiet:
             print()
-            print(f"  → 启动.bat 将使用：{usable}")
+            print(f"  → start.bat 将使用：{usable}")
 
     # ---------- ④ 端口 ----------
     if not args.quiet:
@@ -195,7 +195,7 @@ def main() -> int:
     busy, extra = port_in_use(PORT)
     if busy:
         print(f"  {warn_mark} 127.0.0.1:{PORT} 已被占用 {extra}".rstrip())
-        print("         若为本应用已在运行，可直接访问；启动.bat 会询问是否结束旧进程。")
+        print("         若为本应用已在运行，可直接访问；start.bat 会询问是否结束旧进程。")
         warnings.append(f"端口 {PORT} 被占用 {extra}".strip())
     else:
         if not args.quiet:
@@ -250,7 +250,7 @@ def main() -> int:
         for p in problems:
             print(f"         - {p}")
         print()
-        print("  修复：按 启动.bat 打印的三种方式之一处理，或执行")
+        print("  修复：按 start.bat 打印的三种方式之一处理，或执行")
         print("        python -m pip install -r requirements.txt")
     else:
         print(f"  {ok_mark} 环境可运行")
@@ -259,7 +259,7 @@ def main() -> int:
             for w in warnings:
                 print(f"         - {w}")
         print()
-        print("  启动：双击 启动.bat ，然后浏览器访问 http://localhost:%d" % PORT)
+        print("  启动：双击 start.bat，然后浏览器访问 http://localhost:%d" % PORT)
         print("  自检：python tools/check_env.py")
     print()
     return 0 if not problems else 1
