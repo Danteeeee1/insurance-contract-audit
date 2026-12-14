@@ -19,6 +19,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from core.annotate import annotate_bytes
 from core.clause import parse_clauses
 from core.engine import run_audit, summarize
 from core.llm import LLMClient
@@ -144,6 +145,14 @@ with st.sidebar:
                            help="字号小、扫描质量差时提高 DPI；代价是耗时线性增加。")
 
     st.markdown("---")
+    st.markdown("### 批注版 PDF")
+    annotate_on = st.checkbox("输出批注版（原件不动，另存副本）", value=True,
+                              help="在原件副本上逐条框选命中条款 + 页边便签（含结论/依据/修改建议），"
+                                   "末尾附摘要页；可用阅读器「注释」面板逐条采纳或删除。")
+    annotate_all = st.checkbox("连「通过」项也批注", value=False, disabled=not annotate_on,
+                               help="默认只批注不合规、疑似缺失、需人工确认三类，避免整页都是框。")
+
+    st.markdown("---")
     st.markdown("### 大模型（可选）")
     use_llm = st.toggle("启用语义审查", value=bool(cfg["llm"].get("enabled", True)),
                         help="关闭后仅为规则引擎结果，语义类要点自动转为人工确认。")
@@ -237,6 +246,23 @@ with tab_run:
                         "use_llm": "是" if (llm and llm.enabled) else "否",
                     },
                 )
+                annot = {"data": None, "stat": None, "error": None}
+                if annotate_on:
+                    prog.progress((i + 0.85) / len(targets), text=f"生成批注版：{name}")
+                    try:
+                        statuses = ("不合规", "疑似缺失", "需人工确认")
+                        if annotate_all:
+                            statuses += ("通过",)
+                        data, st_annot = annotate_bytes(
+                            path, findings, statuses=statuses, summary=summary,
+                            meta={"packs": "、".join(pack_map[f].split("（")[0] for f in sel_packs),
+                                  "use_llm": "是" if (llm and llm.enabled) else "否"},
+                        )
+                        annot = {"data": data, "stat": st_annot, "error": None}
+                    except Exception as exc:  # 批注失败不阻断审查结论输出
+                        annot = {"data": None, "stat": None,
+                                 "error": f"{type(exc).__name__}: {exc}"}
+
                 results.append(
                     {
                         "name": name,
@@ -249,6 +275,7 @@ with tab_run:
                         "elapsed": round(time.time() - t0, 1),
                         "llm_error": llm.last_error if llm else None,
                         "used_llm": bool(llm and llm.enabled),
+                        "annot": annot,
                     }
                 )
             prog.progress(1.0, text="完成")
@@ -281,13 +308,32 @@ with tab_run:
         m[4].metric("需人工确认", s.get("需人工确认", 0))
         m[5].metric("通过", s.get("通过", 0))
 
-        d1, d2 = st.columns([1, 1])
+        d1, d2, d3 = st.columns([1, 1, 1])
+        stem = os.path.splitext(r["name"])[0]
         d1.download_button("下载预审意见书（Markdown）", r["md"].encode("utf-8"),
-                           file_name=f"预审意见书_{os.path.splitext(r['name'])[0]}.md",
+                           file_name=f"预审意见书_{stem}.md",
                            mime="text/markdown", use_container_width=True, key=f"md_{r['name']}")
         d2.download_button("下载审查台账（CSV）", r["csv"],
-                           file_name=f"审查台账_{os.path.splitext(r['name'])[0]}.csv",
+                           file_name=f"审查台账_{stem}.csv",
                            mime="text/csv", use_container_width=True, key=f"csv_{r['name']}")
+        an = r.get("annot") or {}
+        if an.get("data"):
+            d3.download_button("下载批注版 PDF", an["data"],
+                               file_name=f"{stem}_批注版.pdf", mime="application/pdf",
+                               type="primary", use_container_width=True, key=f"annot_{r['name']}")
+        else:
+            d3.button("批注版未生成", disabled=True, use_container_width=True, key=f"annot0_{r['name']}")
+
+        if an.get("error"):
+            st.warning(f"批注版生成失败（审查结论不受影响）：{an['error']}")
+        elif an.get("stat"):
+            st_annot = an["stat"]
+            st.caption(
+                f"批注版：{st_annot['n_box']} 处框选 + {st_annot['n_note']} 条页边便签，"
+                f"覆盖 {st_annot['n_finding']} 个要点；末页附摘要，侧栏可跳转。"
+                f"原件未作任何修改。"
+                f"（{st_annot['size'] / 1024:.0f} KB）"
+            )
 
         show = st.radio("显示范围", ["问题项（不合规/疑似缺失）", "全部要点", "仅需人工确认"],
                         horizontal=True, key=f"scope_{r['name']}", label_visibility="collapsed")

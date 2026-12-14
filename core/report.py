@@ -65,6 +65,10 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
     L.append("")
     L.append("> 本意见为**机器预审结论**，须经审查人员复核确认后方可作为正式意见使用；"
              "AI 意见不构成法律意见，不替代人工判断。")
+    if meta.get("annotated") == "是":
+        L.append("")
+        L.append(f"> 批注版 PDF 已随附（同名 `_批注版.pdf`）：在原件的**副本**上逐条框选命中条款并加页边便签，"
+                 f"末页附摘要，可用阅读器「注释」面板逐条采纳或删除。**原件未作任何修改**。")
     L.append("")
     L.append("## 一、结论概览")
     L.append("")

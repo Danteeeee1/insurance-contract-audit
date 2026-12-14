@@ -79,6 +79,41 @@ if "--no-ocr" not in sys.argv:
     check(get(fs3, "CI-002").status == "不合规", "OCR 后仍能读出犹豫期 10 日")
     check(get(fs3, "GEN-001").status == "需人工确认", "扫描件无字体信息，免责加粗检查应转人工确认（不猜测）")
 
+print("[用例 4] 批注版 PDF：批注落点、原件不可变、页数与目录")
+import hashlib
+import tempfile
+
+import pymupdf as fitz
+
+from core.annotate import annotate_pdf
+
+src4 = os.path.join(SAMPLE, "sample_critical_illness_text.pdf")
+h0 = hashlib.md5(open(src4, "rb").read()).hexdigest()
+out4 = os.path.join(tempfile.gettempdir(), "ia_selftest_annot.pdf")
+st4 = annotate_pdf(src4, fs, out_path=out4, summary=s,
+                   meta={"packs": "通用+重疾"})
+h1 = hashlib.md5(open(src4, "rb").read()).hexdigest()
+check(h0 == h1, "原件字节未被修改（只输出副本）")
+check(st4["n_box"] >= 6, f"至少框选 6 处原文（实际 {st4['n_box']}）")
+check(st4["n_note"] >= 6, f"至少挂 6 条便签（实际 {st4['n_note']}）")
+check(st4["n_skip"] == 0, f"没有添加失败的注释（实际失败 {st4['n_skip']}）")
+d4 = fitz.open(out4)
+check(d4.page_count == doc.page_count + 1, f"页数 = 原件 {doc.page_count} + 摘要 1（实际 {d4.page_count}）")
+check(len(d4.get_toc()) >= 6, f"写入目录便于跳转（实际 {len(d4.get_toc())} 条）")
+# 批注必须锚定在原文范围内，且不越出页面
+bad = 0
+for p in d4:
+    for an in p.annots():
+        r = an.rect
+        if r.x0 < -1 or r.y0 < -1 or r.x1 > p.rect.width + 1 or r.y1 > p.rect.height + 1:
+            bad += 1
+check(bad == 0, f"注释均在页面范围内（越界 {bad} 个）")
+tp = d4[-1].get_text()
+check("预审批注摘要" in tp, "末页为批注摘要")
+check("问题清单" in tp, "摘要含问题清单")
+d4.close()
+os.remove(out4)
+
 print()
 if fails:
     print(f"自测失败 {len(fails)} 项：")

@@ -5,6 +5,8 @@
   python tools/run_cli.py 合同.pdf --packs common,critical_illness --no-llm
   python tools/run_cli.py 合同.pdf --packs common,medical --out out/
   python tools/run_cli.py 合同.pdf --force-ocr --dpi 300
+  python tools/run_cli.py 合同.pdf --annotate          # 额外输出带批注的 PDF 副本
+  python tools/run_cli.py 合同.pdf --annotate-dir out/批注 --no-annot-summary
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from core import annotate as annotate_mod
 from core import report as report_mod
 from core.clause import parse_clauses
 from core.engine import run_audit, summarize
@@ -31,6 +34,14 @@ def main():
     ap.add_argument("--force-ocr", action="store_true")
     ap.add_argument("--no-llm", action="store_true", help="纯离线规则模式")
     ap.add_argument("--out", default="out")
+    ap.add_argument("--annotate", action="store_true",
+                    help="额外输出带批注的 PDF 副本（原件不改）")
+    ap.add_argument("--annotate-dir", default="",
+                    help="批注版输出目录，默认与 --out 相同")
+    ap.add_argument("--no-annot-summary", action="store_true",
+                    help="不在批注版末尾追加摘要页")
+    ap.add_argument("--annotate-all", action="store_true",
+                    help="连“通过”项也批注（默认只批注问题与待确认项）")
     args = ap.parse_args()
 
     regs = load_regulations()
@@ -70,9 +81,26 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     stem = os.path.splitext(doc.filename)[0]
     ver = "、".join(next(p["version"] for p in packs if p["file"] == n) for n in names)
-    md = report_mod.to_markdown(doc, findings, s,
-                                {"packs": "、".join(names), "version": ver,
-                                 "use_llm": "是" if (llm and llm.enabled) else "否"})
+    meta = {"packs": "、".join(names), "version": ver,
+            "use_llm": "是" if (llm and llm.enabled) else "否"}
+
+    annot_path = ""
+    if args.annotate or args.annotate_dir:
+        from core.engine import ST_FAIL, ST_MISSING, ST_PASS, ST_REVIEW
+        sts = (ST_FAIL, ST_MISSING, ST_REVIEW, ST_PASS) if args.annotate_all else (ST_FAIL, ST_MISSING, ST_REVIEW)
+        adir = args.annotate_dir or args.out
+        os.makedirs(adir, exist_ok=True)
+        stat = annotate_mod.annotate_pdf(
+            args.file, findings,
+            out_path=os.path.join(adir, f"{stem}_批注版.pdf"),
+            statuses=sts, summary=s, meta=meta,
+            add_summary=not args.no_annot_summary)
+        annot_path = str(stat["out_path"])
+        meta["annotated"] = "是"
+        print(f"[批注] {stat['n_box']} 处框选 + {stat['n_note']} 条便签，"
+              f"覆盖 {stat['n_finding']} 个要点 → {annot_path}")
+
+    md = report_mod.to_markdown(doc, findings, s, meta)
     mp = os.path.join(args.out, f"预审意见书_{stem}.md")
     cp = os.path.join(args.out, f"审查台账_{stem}.csv")
     with open(mp, "w", encoding="utf-8") as f:
@@ -80,6 +108,8 @@ def main():
     with open(cp, "wb") as f:
         f.write(report_mod.to_csv_bytes(findings))
     print(f"[输出] {mp}\n[输出] {cp}")
+    if annot_path:
+        print(f"[输出] {annot_path}")
     return 0 if s["红线不合规"] == 0 else 1
 
 
