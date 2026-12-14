@@ -1,0 +1,12 @@
+[server]
+port = 9005
+address = "localhost"
+headless = true
+fileWatcherType = "none"
+maxUploadSize = 100
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "light"

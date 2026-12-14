@@ -1,0 +1,161 @@
+# -*- coding: utf-8 -*-
+"""由 regulations.yaml + checkpoints/*.yaml 生成《法规依据索引.md》与《要点包清单.md》。
+
+保证文档与系统内的依据库始终一致（避免手写文档与代码脱节）。
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.registry import DATA_DIR, list_packs, load_checkpoints, load_regulations
+
+OUT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs")
+
+TYPE_ORDER = [
+    "通用", "重疾险", "医疗险", "意外险", "寿险", "年金险", "分红险", "万能险",
+    "投连险", "护理险", "失能险", "长期险", "财产险", "责任险", "车险",
+    "互联网渠道", "销售环节", "人身险",
+]
+TYPE_NOTE = {
+    "通用": "所有险种都要对照的基础规则（条款效力、要素完整性、提示义务）",
+    "重疾险": "重大疾病保险（含终身/定期重疾）",
+    "医疗险": "百万医疗、住院医疗、门诊医疗等费用补偿型/定额给付型产品",
+    "意外险": "意外伤害保险（含意外医疗、伤残给付）",
+    "寿险": "定期寿险、终身寿险、两全保险",
+    "年金险": "养老年金、教育年金等生存给付型产品",
+    "分红险": "分红型产品（红利分配不确定）",
+    "万能险": "万能型产品（最低保证利率 + 结算利率）",
+    "投连险": "投资连结型产品（投资风险由投保人承担）",
+    "护理险": "长期护理保险",
+    "失能险": "失能收入损失保险",
+    "长期险": "保险期间超过一年，或虽不超过一年但含保证续保条款",
+    "财产险": "家财险、企财险、工程险等财产损失类",
+    "责任险": "公众责任险、雇主责任险、产品责任险等",
+    "车险": "交强险与商业车险",
+    "互联网渠道": "线上销售页面的信息披露",
+    "销售环节": "销售宣传、话术、双录等过程性要求（口径核查用）",
+    "人身险": "人寿保险、年金保险、健康保险、意外伤害保险的统称",
+}
+
+
+def main():
+    regs = load_regulations()
+    packs = list_packs()
+    all_cps = load_checkpoints([p["path"] for p in packs], regs)
+
+    L = []
+    L.append("# 保险条款审查：分险种法规依据索引")
+    L.append("")
+    L.append(f"版本 v0.1.0 ｜ 生成时间：{__import__('datetime').date.today()} ｜ 依据条目 {len(regs)} 条 ｜ 审查要点 {len(all_cps)} 条")
+    L.append("")
+    L.append("> 本索引由 `data/regulations.yaml` 与 `data/checkpoints/*.yaml` 自动生成，与系统内审查依据同源。")
+    L.append("")
+    L.append("## 一、怎么读这份索引")
+    L.append("")
+    L.append("依据按效力层级分为三类，审查意见必须至少命中一条依据才可输出：")
+    L.append("")
+    L.append("1. **法律**：《保险法》《民法典》——定条款效力，是无效条款、提示说明义务的最终判断标准。")
+    L.append("2. **部门规章与规范性文件**：《健康保险管理办法》《保险销售行为管理办法》《人身保险产品信息披露管理办法》等——定具体数值红线与销售行为边界。")
+    L.append("3. **司法解释与行业规范**：最高法保险法司法解释（二）等——定“提示是否充分”“说明是否到位”的裁判尺度；重疾定义、伤残评定等以行业规范为准。")
+    L.append("")
+    L.append("**核验状态**：`已核对原文` 表示条号与条文已与官网公布文本逐字核对；`条号待法务复核` 表示条文要求已按监管口径整理，但条号需在正式对外前核对发文原文。")
+    L.append("")
+    L.append("---")
+    L.append("")
+    L.append("## 二、分险种依据索引")
+    L.append("")
+
+    types = [t for t in TYPE_ORDER if any(t in (r.applies_to or []) for r in regs.values())]
+    for t in types:
+        hit = [r for r in regs.values() if t in (r.applies_to or [])]
+        if not hit:
+            continue
+        cps = [c for c in all_cps if t in (c.get("applies_to") or [])]
+        L.append(f"### {t}")
+        L.append("")
+        if TYPE_NOTE.get(t):
+            L.append(f"*{TYPE_NOTE[t]}*")
+            L.append("")
+        L.append("| 依据 | 效力层级 | 文号 / 施行 | 核验 |")
+        L.append("| --- | --- | --- | --- |")
+        for r in sorted(hit, key=lambda x: (x.level, x.id)):
+            eff = f"{r.doc_no}；{r.effective} 施行" if r.doc_no else (r.effective or "")
+            L.append(
+                f"| {r.citation} | {r.level} | {eff} | {'已核对原文' if r.verified else '条号待法务复核'} |"
+            )
+        if cps:
+            L.append("")
+            L.append(f"配套审查要点（{len(cps)} 条）：" + "、".join(f"{c['id']} {c['title']}" for c in cps[:12])
+                     + ("……" if len(cps) > 12 else ""))
+        L.append("")
+
+    L.append("---")
+    L.append("")
+    L.append("## 三、依据原文（按层级排列）")
+    L.append("")
+    cur_level = None
+    for r in sorted(regs.values(), key=lambda x: (x.level, x.id)):
+        if r.level != cur_level:
+            cur_level = r.level
+            L.append(f"### {cur_level}")
+            L.append("")
+        flag = "已核对原文" if r.verified else "条号待法务复核"
+        L.append(f"#### {r.citation}　`{r.id}`")
+        L.append("")
+        meta = " ｜ ".join(x for x in [r.issuer, r.doc_no, f"施行日期 {r.effective}" if r.effective else "",
+                                       f"核验状态：{flag}"] if x)
+        L.append(f"{meta}")
+        if r.url:
+            L.append("")
+            L.append(f"原文链接：{r.url}")
+        L.append("")
+        L.append("```text")
+        L.append(r.text)
+        L.append("```")
+        if r.key_points:
+            L.append("")
+            L.append("**审查关注点**")
+            for k in r.key_points:
+                L.append(f"- {k}")
+        if not r.verified and r.verify_note:
+            L.append("")
+            L.append(f"> 待复核说明：{r.verify_note}")
+        L.append("")
+
+    L.append("---")
+    L.append("")
+    L.append("## 四、待法务复核清单")
+    L.append("")
+    pend = [r for r in regs.values() if not r.verified]
+    L.append(f"共 {len(pend)} 条。建议在试点阶段由法务/合规逐条对照发文原文确认条号后再对外使用。")
+    L.append("")
+    L.append("| 编号 | 依据 | 待复核说明 |")
+    L.append("| --- | --- | --- |")
+    for r in pend:
+        L.append(f"| {r.id} | {r.citation} | {r.verify_note or '条号未逐字核对'} |")
+    L.append("")
+    L.append("---")
+    L.append("")
+    L.append("## 五、审查要点 → 依据 映射表")
+    L.append("")
+    L.append("| 要点编号 | 风险 | 险种 | 审查要点 | 依据 |")
+    L.append("| --- | --- | --- | --- | --- |")
+    for c in sorted(all_cps, key=lambda x: x["id"]):
+        L.append(
+            f"| {c['id']} | {c['level']} | {'/'.join(c.get('applies_to') or ['通用'])} | {c['title']} | "
+            f"{'；'.join(b['citation'] for b in c['_basis'])} |"
+        )
+    L.append("")
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    p = os.path.join(OUT_DIR, "法规依据索引.md")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write("\n".join(L))
+    print("已生成", p, len("\n".join(L)), "字符")
+
+
+if __name__ == "__main__":
+    main()

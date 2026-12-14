@@ -1,0 +1,13 @@
+# 复制为 config.yaml 后按需修改；config.yaml 已被 .gitignore 排除，不会提交
+# 也可不创建此文件：程序会以"仅规则引擎"模式运行（语义类要点转人工确认）
+# 或用环境变量覆盖 Key：设置 DEEPSEEK_API_KEY 即可，无需落盘
+
+llm:
+  api_key: ""                 # 填自己的 DeepSeek API Key
+  base_url: https://api.deepseek.com
+  model: deepseek-chat
+  enabled: false              # 置 true 才启用大模型语义判定（会把相关条款片段发送到 API）
+
+ocr:
+  dpi: 220                    # 扫描件渲染分辨率，越高越准、越慢
+  force: false                # true = 强制对字层 PDF 也走 OCR（用于字层乱码的文件）

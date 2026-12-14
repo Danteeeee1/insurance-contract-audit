@@ -1,0 +1,81 @@
+pack: 人寿保险（定期寿险/终身寿险）
+version: 0.1.0
+updated: "2026-12-14"
+owner: 合规部
+applies_to: [寿险]
+
+checkpoints:
+
+  - id: LIFE-001
+    title: 以死亡为给付条件的合同是否要求被保险人同意
+    level: 红线
+    category: 条款效力
+    method: keyword_present
+    params:
+      keywords: ["被保险人同意", "被保险人书面同意", "同意并认可保险金额"]
+      mode: any
+    requirement: 保险法第三十四条：以死亡为给付保险金条件的合同，未经被保险人同意并认可保险金额的，合同无效。
+    suggestion: 在投保须知与条款中写明"投保人投保以死亡为给付条件的产品，须经被保险人同意并认可保险金额，并保留书面同意材料"。
+    basis: [LAW-INS-34, LAW-INS-19]
+    applies_to: [寿险, 意外险, 重疾险, 年金险]
+
+  - id: LIFE-002
+    title: 犹豫期是否短于 15 天
+    level: 红线
+    category: 期限条款
+    method: numeric
+    params:
+      pattern: "犹豫期[^。；\\n]{0,30}?(\\d{1,3})\\s*(?:日|天)"
+      pattern_alt: "(\\d{1,3})\\s*(?:日|天)[^。；\\n]{0,12}?为?犹豫期"
+      op: ge
+      limit: 15
+      unit: 日
+    requirement: 一年期以上人身保险产品应设置不少于 15 天的犹豫期（健康保险管理办法第十五条对长期健康险的同类要求，人身险按监管口径统一执行）。
+    suggestion: 将犹豫期调整为不少于 15 天并写明起算方式与退费规则。
+    basis: [HLTH-15, LAW-INS-47]
+    applies_to: [寿险, 年金险, 万能险, 投连险]
+
+  - id: LIFE-003
+    title: 免责情形是否超出法定/行业通例范围
+    level: 高
+    category: 条款效力
+    method: llm
+    params:
+      ask: >
+        检查"责任免除"条款列举的免责情形，是否存在以下问题：
+        1) 将投保人、被保险人故意犯罪以外的过失行为一律免责；
+        2) 以"未如实告知"作为不赔理由而不区分故意与重大过失；
+        3) 免责情形过于宽泛（如"任何原因导致的死亡"），实质架空保险责任；
+        4) 缺少保险法第四十五条（被保险人故意犯罪或抗拒依法采取的刑事强制措施）等法定免责的准确表述。
+      retrieve: ["责任免除", "不承担给付责任", "故意", "犯罪", "自杀", "两年"]
+      max_clauses: 20
+    requirement: 保险法第四十四条、第四十五条对自杀、故意犯罪的免责有明确界限；超出界限的免责约定可能被认定为免除保险人法定义务而无效。
+    suggestion: 按法定口径重写免责情形，保留"合同成立或复效之日起 2 年内自杀不赔"的法定表述，并确保免责情形与保险责任一一对应。
+    basis: [LAW-INS-19, LAW-INS-17, CIVIL-497]
+    applies_to: [寿险, 意外险, 重疾险]
+
+  - id: LIFE-004
+    title: 是否载明现金价值与退保规则
+    level: 高
+    category: 要素完整性
+    method: keyword_present
+    params:
+      keywords: ["现金价值"]
+      mode: all
+    requirement: 保险法第四十七条要求解除合同时按约定退还现金价值，条款未定义现金价值即无法计算退保金。
+    suggestion: 增加现金价值释义与演示表引用，写明 30 日内退还、犹豫期内全额退还的差异。
+    basis: [LAW-INS-47]
+    applies_to: [寿险, 年金险, 万能险, 投连险, 重疾险]
+
+  - id: LIFE-005
+    title: 受益人指定与变更规则是否明确
+    level: 中
+    category: 要素完整性
+    method: keyword_present
+    params:
+      keywords: ["受益人"]
+      mode: all
+    requirement: 受益人条款缺失或变更程序不明，是身故保险金纠纷的常见起因。
+    suggestion: 写明受益人指定方式、变更程序（书面通知保险人并经批注）、未指定时的法定处理顺序。
+    basis: [SALE-13, LAW-INS-19]
+    applies_to: [寿险, 意外险]
