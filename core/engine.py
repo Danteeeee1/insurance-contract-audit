@@ -1,9 +1,23 @@
-"""审查引擎：规则优先 + 模型兜底，逐要点产出可锚定、可回溯的意见。"""
+"""审查引擎：规则优先 + 大模型语义复核，逐要点产出可锚定、可回溯的意见。
+
+大模型的使用方式（"充分使用"但不放任）：
+1. 语义类要点（method: llm）逐条判定，要求返回逐字原文证据，系统再回填坐标框；
+2. 规则引擎未检出的数值/关键词类要点，由模型在原文中核对是否以其他表述约定
+   （数值须在原文中回验，模型不得自行计算或编造法条）；
+3. 需人工确认/疑似缺失且没有原文锚点的要点，由模型从候选条款中挑出最相关的原文，
+   供批注版在原件上框出；模型不可用时退回关键词检索定位相关条款。
+"""
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
+
+try:
+    import pymupdf as fitz
+except Exception:  # pragma: no cover
+    import fitz  # type: ignore
 
 from .clause import Clause
 from .llm import LLMClient
@@ -19,6 +33,10 @@ ST_PASS = "通过"
 ST_NA = "不适用"
 
 NEG_PREFIX = ("不", "无", "非", "未", "免")
+
+_LOOSE_PUNCT = re.compile(r"[\s，。；：、,.;:!?！？\"'“”‘’（）()《》〈〉【】\[\]{}·—\-…~|/\\]+")
+_AUTO_STOP = {"是否", "的", "与", "和", "及", "或", "以及", "明确", "清晰", "约定", "条款", "合同",
+              "保险", "规定", "要求", "存在", "载明", "列明", "是否明确"}
 
 
 def norm(s: str) -> str:
@@ -38,6 +56,63 @@ def norm(s: str) -> str:
     return "".join(out)
 
 
+def norm_loose(s: str) -> str:
+    """更宽松的匹配口径：去空白、去中英文标点、转小写（用于模型引文回填坐标）。"""
+    return _LOOSE_PUNCT.sub("", norm(s or "")).lower()
+
+
+_CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+             "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+
+
+def _to_number(s: str) -> Optional[float]:
+    """阿拉伯数字或中文数字（三十、十五、一百八十）转数值；无法解析返回 None。"""
+    s = (s or "").strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(?:\.\d+)?", s):
+        return float(s)
+    if any(ch not in _CN_DIGIT and ch not in "十百" for ch in s):
+        return None
+    total, num = 0, 0
+    for ch in s:
+        if ch in _CN_DIGIT:
+            num = _CN_DIGIT[ch]
+        elif ch == "十":
+            total += (num or 1) * 10
+            num = 0
+        elif ch == "百":
+            total += (num or 1) * 100
+            num = 0
+    return float(total + num)
+
+
+def _cn_numeral(n: float) -> str:
+    """整数转中文数字（0–999），用于回验模型引文中的中文数字写法。"""
+    if n != int(n) or not (0 <= int(n) <= 999):
+        return ""
+    n = int(n)
+    digits = "零一二三四五六七八九"
+    if n < 10:
+        return digits[n]
+    if n < 100:
+        tens, ones = divmod(n, 10)
+        return ("" if tens == 1 else digits[tens]) + "十" + (digits[ones] if ones else "")
+    hundreds, rest = divmod(n, 100)
+    head = digits[hundreds] + "百"
+    if rest == 0:
+        return head
+    if rest < 10:
+        return head + "零" + digits[rest]
+    return head + _cn_numeral(rest)
+
+
+def _bigrams(s: str) -> set:
+    if len(s) < 2:
+        return set(s)
+    return {s[i:i + 2] for i in range(len(s) - 1)}
+
+
 @dataclass
 class Finding:
     cid: str
@@ -53,6 +128,8 @@ class Finding:
     confidence: float = 0.0
     evidence: List[dict] = field(default_factory=list)
     basis: List[dict] = field(default_factory=list)
+    anchor_kind: str = ""       # direct=规则/模型直接命中原文；related=最相关条款（供人工核对）
+    llm_assisted: bool = False  # 该条是否经过大模型判定/复核/定位
 
     @property
     def is_problem(self) -> bool:
@@ -73,6 +150,8 @@ class Finding:
             "问题说明": self.detail,
             "修改建议": self.suggestion,
             "置信度": round(self.confidence, 2),
+            "锚点类型": self.anchor_kind,
+            "大模型参与": "是" if self.llm_assisted else "否",
             "命中依据": "；".join(b["citation"] for b in self.basis),
             "依据明细": self.basis,
             "原文锚点": self.evidence,
@@ -85,9 +164,26 @@ class Context:
         self.clauses = clauses
         self.llm = llm
         self.use_llm = use_llm
-        self.full = norm(doc.text)
-        self.full_raw = doc.text
+        # 只认正文行：目录页的“第X条 标题 …… 页码”不能作为命中依据/锚点
+        self.lines = doc.body_lines
+        # 逐行规范文本直接首尾相接（不留换行）：PDF 常在词中间折行（如“保险金/额”），
+        # 留换行会导致关键词类要点漏检。
+        body_text = "\n".join(l.text for l in self.lines)
+        self.full = "".join(norm(l.text) for l in self.lines)
+        self.full_raw = body_text
+        # 预建宽松索引，供多线程并行调用 anchor_quote 时只读访问
+        self._loose_lines: List[Tuple[object, str]] = [(ln, norm_loose(ln.text)) for ln in self.lines]
+        self._loose_clauses: List[Tuple[Clause, str, List[Tuple[int, int, object]]]] = []
+        for c in self.clauses:
+            spans, pos, pieces = [], 0, []
+            for ln in c.lines:
+                piece = norm_loose(ln.text)
+                spans.append((pos, pos + len(piece), ln))
+                pieces.append(piece)
+                pos += len(piece)
+            self._loose_clauses.append((c, "".join(pieces), spans))
 
+    # ------------------------------------------------------------ 精确/否定匹配
     def locate(self, fragment: str) -> Tuple[Optional[int], Optional[Clause]]:
         f = norm(fragment)
         if not f:
@@ -95,7 +191,7 @@ class Context:
         for c in self.clauses:
             if f in norm(c.text):
                 return c.page, c
-        for ln in self.doc.lines:
+        for ln in self.lines:
             if f in norm(ln.text):
                 page, clause = ln.page, None
                 for c in self.clauses:
@@ -106,22 +202,19 @@ class Context:
         return None, None
 
     def hits(self, phrase: str, limit: int = 3) -> List[dict]:
-        """返回包含该词的行级锚点。"""
         f = norm(phrase)
         if not f:
             return []
         out = []
-        for ln in self.doc.lines:
+        for ln in self.lines:
             if f in norm(ln.text):
                 page, clause = self.locate(ln.text)
-                out.append(
-                    {
-                        "page": ln.page,
-                        "clause": clause.label if clause else "",
-                        "text": ln.text,
-                        "bbox": [round(float(v), 1) for v in ln.bbox],
-                    }
-                )
+                out.append({
+                    "page": ln.page,
+                    "clause": clause.label if clause else "",
+                    "text": ln.text,
+                    "bbox": [round(float(v), 1) for v in ln.bbox],
+                })
                 if len(out) >= limit:
                     break
         return out
@@ -141,66 +234,307 @@ class Context:
                 return True
             start = i + 1
 
+    def clause_for_line(self, line) -> Optional[Clause]:
+        """按对象身份找该行所属条款（避免按文本 locate 误命中同文的其它条款）。"""
+        for c in self.clauses:
+            if any(l is line for l in c.lines):
+                return c
+        return None
+
+    def line_anchor(self, line, related: bool = False) -> dict:
+        c = self.clause_for_line(line)
+        return {
+            "page": line.page,
+            "clause": c.label if c else "",
+            "text": line.text,
+            "bbox": [round(float(v), 1) for v in line.bbox],
+            "related": bool(related),
+        }
+
     def find_positive_lines(self, phrase: str, limit: int = 3) -> List[dict]:
-        out = []
-        for ln in self.doc.lines:
-            t = norm(ln.text)
-            if norm(phrase) not in t:
+        """在条款内按行拼接的规范文本中查找短语（支持跨行折词），回填覆盖行的合并坐标框。"""
+        p = norm(phrase)
+        if not p:
+            return []
+        out: List[dict] = []
+        for c in self.clauses:
+            ls = [l for l in c.lines if norm(l.text)]
+            if not ls:
                 continue
-            i = t.find(norm(phrase))
+            pieces = [norm(l.text) for l in ls]
+            joined = "".join(pieces)
+            spans, pos = [], 0
+            for l, piece in zip(ls, pieces):
+                spans.append((pos, pos + len(piece), l))
+                pos += len(piece)
+            start = 0
+            while len(out) < limit:
+                i = joined.find(p, start)
+                if i < 0:
+                    break
+                if joined[max(0, i - 1): i] in NEG_PREFIX:
+                    start = i + 1
+                    continue
+                e = i + len(p)
+                covered = [l for (a, b, l) in spans if b > i and a < e]
+                r = fitz.Rect(covered[0].bbox)
+                for l in covered[1:]:
+                    r |= fitz.Rect(l.bbox)
+                out.append({
+                    "page": covered[0].page,
+                    "clause": c.label,
+                    "text": "".join(l.text.strip() for l in covered),
+                    "bbox": [round(float(v), 1) for v in (r.x0, r.y0, r.x1, r.y1)],
+                    "related": False,
+                })
+                start = i + max(1, len(p) // 2)
+            if len(out) >= limit:
+                break
+        if out:
+            return out[:limit]
+        # 兜底：不在任何条款内的正文行（如封面、无编号段落）
+        for ln in self.lines:
+            t = norm(ln.text)
+            if p not in t:
+                continue
+            i = t.find(p)
             if t[max(0, i - 1): i] in NEG_PREFIX:
                 continue
-            page, clause = self.locate(ln.text)
-            out.append(
-                {
-                    "page": ln.page,
-                    "clause": clause.label if clause else "",
-                    "text": ln.text,
-                    "bbox": [round(float(v), 1) for v in ln.bbox],
-                }
-            )
+            out.append(self.line_anchor(ln))
             if len(out) >= limit:
                 break
         return out
 
+    # ------------------------------------------------------------ 模型引文 → 坐标框
+    def anchor_quote(self, quote: str, related: bool = False) -> Optional[dict]:
+        """把模型/规则给出的原文片段定位到具体页面与行，并回填 bbox。
 
-def _retrieve_clauses(ctx: Context, keywords: List[str], max_clauses: int = 25) -> Tuple[str, List[Clause]]:
+        1. 先按条款内逐行拼接的宽松文本做子串定位（允许跨行、忽略标点空格差异）；
+        2. 子串找不到时，退回按字符二元组重合度选最相近的一行（≥0.55），
+           并标记 approx，避免模型轻微改写导致整条证据丢失。
+        """
+        raw = (quote or "").strip()
+        q = norm_loose(raw)
+        if len(q) < 2:
+            return None
+        for c, joined, spans in self._loose_clauses:
+            idx = joined.find(q)
+            if idx < 0:
+                continue
+            s, e = idx, idx + len(q)
+            covered = [ln for (a, b, ln) in spans if b > s and a < e]
+            if not covered:
+                continue
+            r = fitz.Rect(covered[0].bbox)
+            for ln in covered[1:]:
+                r |= fitz.Rect(ln.bbox)
+            return {
+                "page": covered[0].page,
+                "clause": c.label,
+                "text": raw if len(raw) <= 300 else covered[0].text,
+                "quote": raw,
+                "bbox": [round(float(v), 1) for v in (r.x0, r.y0, r.x1, r.y1)],
+                "related": bool(related),
+            }
+        qb = _bigrams(q)
+        best, best_score = None, 0.0
+        for ln, lt in self._loose_lines:
+            if not lt:
+                continue
+            lb = _bigrams(lt)
+            score = len(qb & lb) / max(len(qb), 1)
+            if score > best_score:
+                best, best_score = ln, score
+        if best is not None and best_score >= 0.55:
+            return {
+                "page": best.page,
+                "clause": self.clause_label_for_line(best),
+                "text": raw if len(raw) <= 300 else best.text,
+                "quote": raw,
+                "bbox": [round(float(v), 1) for v in best.bbox],
+                "related": True,
+                "approx": True,
+            }
+        return None
+
+    def clause_label_for_line(self, line) -> str:
+        for c in self.clauses:
+            if any(l is line for l in c.lines):
+                return c.label
+        return ""
+
+    # ------------------------------------------------------------ 相关条款兜底锚点
+    def related_anchor(self, keywords: Sequence[str]) -> Optional[dict]:
+        """没有原文命中时，找与要点最相关的条款原文行作为人工核对锚点。"""
+        kws: List[str] = []
+        for k in keywords or []:
+            for v in str(k).split("|"):
+                v = norm_loose(v)
+                if len(v) >= 2 and v not in kws:
+                    kws.append(v)
+        if not kws:
+            return None
+        best = None
+        best_key = (0, 0)
+        for c in self.clauses:
+            hits = []
+            for i, ln in enumerate(c.lines):
+                lt = norm_loose(ln.text)
+                if not lt:
+                    continue
+                sc = sum(2 if kw in lt else 0 for kw in kws)
+                if sc:
+                    hits.append((sc, i, ln))
+            if not hits:
+                continue
+            title_sc = sum(2 for kw in kws if kw in norm_loose(c.title))
+            total = sum(h[0] for h in hits) + title_sc
+            # 优先：命中多；其次：条款靠前
+            key = (total, -c.page)
+            if key > best_key:
+                best_key = key
+                best = (hits, c)
+        if not best:
+            return None
+        hits, c = best
+        _, _, ln = max(hits, key=lambda h: (h[0], -h[1]))
+        return {
+            "page": ln.page,
+            "clause": c.label,
+            "text": ln.text,
+            "bbox": [round(float(v), 1) for v in ln.bbox],
+            "related": True,
+        }
+
+
+# --------------------------------------------------------------------- 检索
+def _auto_keywords(cp: dict) -> List[str]:
+    text = f"{cp.get('title', '')} {cp.get('category', '')}"
+    parts = re.split(r"[是否的与和及或、，。；：\s/（）()]+", text)
+    out = []
+    for p in parts:
+        p = p.strip()
+        if len(p) >= 2 and p not in _AUTO_STOP and p not in out:
+            out.append(p)
+        elif len(p) > 4:
+            # 长短语再拆成 2 字切片，避免整句匹配不到任何条款
+            for i in range(0, len(p) - 1, 2):
+                g = p[i:i + 2]
+                if g not in _AUTO_STOP and g not in out:
+                    out.append(g)
+    return out[:10]
+
+
+def _clause_excerpt(text: str, kws: List[str], budget: int) -> str:
+    """超长条款只节选与检索词相关的窗口（首/中/末出现处），避免单条巨型条款挤爆上下文。"""
+    text = (text or "").strip()
+    if len(text) <= budget:
+        return text
+    win = max(180, min(360, budget // 3))
+    pos: List[int] = []
+    for kw in kws:
+        raw = kw.strip()
+        if len(raw) < 2:
+            continue
+        occ = [m.start() for m in re.finditer(re.escape(raw), text)]
+        if occ:
+            pos.extend([occ[0], occ[len(occ) // 2], occ[-1]])
+    if not pos:
+        return text[:budget] + "……"
+    pos.sort()
+    spans: List[List[int]] = []
+    for p in pos:
+        a, b = max(0, p - win // 2), min(len(text), p + win // 2)
+        if spans and a <= spans[-1][1] + 20:
+            spans[-1][1] = max(spans[-1][1], b)
+        else:
+            spans.append([a, b])
+    out, used = [], 0
+    for a, b in spans:
+        seg = text[a:b].replace("\n", " ")
+        if used + len(seg) > budget:
+            seg = seg[: max(0, budget - used)]
+        if not seg:
+            break
+        out.append(("……" if a > 0 else "") + seg + ("……" if b < len(text) else ""))
+        used += len(seg)
+        if used >= budget:
+            break
+    return "".join(out) if out else text[:budget] + "……"
+
+
+def _retrieve_clauses(ctx: Context, keywords: List[str], max_clauses: int = 25,
+                      max_chars: int = 12000) -> Tuple[str, List[Clause]]:
+    norm_kws = []
+    for k in (keywords or []):
+        nk = norm(k)
+        if nk and nk not in norm_kws:
+            norm_kws.append(nk)
     scored = []
-    for c in ctx.clauses:
+    for i, c in enumerate(ctx.clauses):
         t = norm(c.text) + norm(c.title)
-        score = sum(2 if norm(k) in norm(c.title) else (1 if norm(k) in t else 0) for k in keywords)
+        score = sum(2 if k in norm(c.title) else (1 if k in t else 0) for k in norm_kws)
         if score:
-            scored.append((score, c))
-    scored.sort(key=lambda x: -x[0])
-    picked = [c for _, c in scored[:max_clauses]]
+            scored.append((score, -i, c))
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    picked = [c for _, _, c in scored[:max_clauses]]
     if not picked:
         picked = ctx.clauses[:max_clauses]
+    # 单条节选预算：按实际入选条款数摊分，保证上下文里有多条条款而非一条巨型条款
+    n_budget = max(4, min(len(picked), 14))
+    per = int(max(520, min(1800, max_chars // n_budget)))
     buf, used = [], 0
     for c in picked:
-        block = f"〔{c.label}｜第{c.page}页〕\n{c.text.strip()}"
-        if used + len(block) > 12000:
-            break
+        excerpt = _clause_excerpt(c.text, keywords or [], per)
+        block = f"〔{c.label}｜第{c.page}页〕\n{excerpt.strip()}"
+        if used + len(block) > max_chars:
+            if buf:
+                continue  # 放不下就跳过，继续尝试更短的条款
+            block = block[:max_chars]
         buf.append(block)
-        used += len(block)
+        used += len(block) + 1
+        if used >= max_chars * 0.97:
+            break
     return "\n\n".join(buf), picked
 
 
-def _evidence_from_quotes(ctx: Context, quotes: List[str]) -> List[dict]:
+def _evidence_from_quotes(ctx: Context, quotes: List[str], related: bool = False) -> List[dict]:
     ev = []
     for q in quotes or []:
         q = (q or "").strip()
         if len(q) < 4:
             continue
-        page, clause = ctx.locate(q)
-        ev.append(
-            {
-                "page": page or 0,
-                "clause": clause.label if clause else "",
-                "text": q if q else "",
-                "bbox": [],
-            }
-        )
+        a = ctx.anchor_quote(q, related=related)
+        if a:
+            ev.append(a)
     return ev
+
+
+# --------------------------------------------------------------------- 判定入口
+def _anchor_keywords(cp: dict) -> List[str]:
+    params = cp.get("params") or {}
+    out: List[str] = []
+    for key in ("locate", "keywords", "phrases", "retrieve"):
+        v = params.get(key)
+        if isinstance(v, str):
+            out.append(v)
+        elif isinstance(v, (list, tuple)):
+            out.extend(str(x) for x in v)
+    for key in ("a", "b"):
+        v = params.get(key)
+        if isinstance(v, (list, tuple)):
+            out.extend(str(x) for x in v)
+    out.extend(_auto_keywords(cp))
+    return out
+
+
+def _has_bbox(f: Finding) -> bool:
+    return any(e.get("bbox") and len(e.get("bbox")) == 4 for e in (f.evidence or []))
+
+
+def _has_direct(f: Finding) -> bool:
+    return any(e.get("bbox") and len(e.get("bbox")) == 4 and not e.get("related")
+               for e in (f.evidence or []))
 
 
 def evaluate(cp: dict, ctx: Context) -> Finding:
@@ -227,6 +561,30 @@ def evaluate(cp: dict, ctx: Context) -> Finding:
             f.confidence = 1.0
             return f
 
+    # 条款未出现某类责任时判定不适用（如仅报销医疗费、无伤残给付责任的意外医疗险）
+    skip_absent = params.get("skip_if_absent") or []
+    if skip_absent:
+        if not any(ctx.positive(s) for s in skip_absent):
+            f.status = ST_NA
+            f.detail = f"条款未出现“{'、'.join(skip_absent[:3])}”相关表述，该要点在本产品形态下不适用。"
+            f.confidence = 0.9
+            return f
+
+    # 按条款表述判定是否适用（如一年期短期健康险不适用长期险 15 天犹豫期规则）
+    skip_re = params.get("skip_if_regex") or []
+    unless_re = params.get("skip_if_regex_unless") or []
+    if skip_re:
+        try:
+            hit_skip = any(re.search(p, ctx.full) for p in skip_re)
+            hit_unless = any(re.search(p, ctx.full) for p in unless_re)
+        except re.error:
+            hit_skip = hit_unless = False
+        if hit_skip and not hit_unless:
+            f.status = ST_NA
+            f.detail = "按条款表述判定为短期产品（非保证续保），不适用长期险的该项要求。"
+            f.confidence = 0.9
+            return f
+
     try:
         if method == "numeric":
             _eval_numeric(cp, params, ctx, f)
@@ -248,74 +606,103 @@ def evaluate(cp: dict, ctx: Context) -> Finding:
         f.status = ST_REVIEW
         f.detail = f"审查执行异常：{type(exc).__name__}: {exc}"
         f.confidence = 0.0
+
+    # 需人工确认 / 疑似缺失 / 无锚点：用关键词检索找最相关条款先占位（模型复核随后替换）
+    if f.status in (ST_FAIL, ST_MISSING, ST_REVIEW) and not _has_bbox(f):
+        ev = ctx.related_anchor(_anchor_keywords(cp))
+        if ev:
+            f.evidence = [ev]
+            f.anchor_kind = "related"
     return f
 
 
 # --------------------------------------------------------------------- 各方法
+def _numeric_patterns(params: dict) -> List[str]:
+    pats: List[str] = []
+    for key in ("pattern", "pattern_alt", "pattern_alt2"):
+        if params.get(key):
+            pats.append(params[key])
+    for p in params.get("patterns") or []:
+        if p and p not in pats:
+            pats.append(p)
+    return pats
+
+
+def _match_units(ctx: Context):
+    """(条款内按行拼接的规范化文本, 行列表)。跨行句式（数字在前、'为等待期'在后）也能匹配。"""
+    seen = set()
+    for c in ctx.clauses:
+        ls = [l for l in c.lines if l.text.strip()]
+        if not ls:
+            continue
+        for l in ls:
+            seen.add(id(l))
+        yield "".join(norm(l.text) for l in ls), ls
+    rest = [l for l in ctx.lines if id(l) not in seen and l.text.strip()]
+    if rest:
+        yield "".join(norm(l.text) for l in rest), rest
+
+
+def _line_at(lines: Sequence, pos: int):
+    acc = 0
+    for l in lines:
+        n = len(norm(l.text))
+        if pos < acc + n:
+            return l
+        acc += n
+    return lines[-1] if lines else None
+
+
 def _eval_numeric(cp, params, ctx: Context, f: Finding):
-    pats = [params.get("pattern", "")]
-    if params.get("pattern_alt"):
-        pats.append(params["pattern_alt"])
+    pats = _numeric_patterns(params)
     op = params.get("op", "le")
     limit = float(params.get("limit", 0))
     unit = params.get("unit", "")
+    units = list(_match_units(ctx))
     found = []
     for pat_src in pats:
         if not pat_src:
             continue
         pat = re.compile(pat_src, re.IGNORECASE)
-        for ln in ctx.doc.lines:
-            t = norm(ln.text)
-            for m in pat.finditer(t):
+        for unit_text, ls in units:
+            for m in pat.finditer(unit_text):
                 val = None
                 for g in m.groups():
-                    if g and str(g).strip().replace(".", "", 1).isdigit():
-                        val = float(g)
+                    val = _to_number(str(g)) if g else None
+                    if val is not None:
                         break
                 if val is None:
                     continue
-                found.append((ln, val, m.group(0)))
+                ln = _line_at(ls, m.start())
+                if ln is not None:
+                    found.append((ln, val, m.group(0)))
         if found:
             break
     if not found:
         f.status = ST_MISSING
-        f.detail = "全文未检出该要点所需的数值约定，请人工确认是否以其他表述方式约定（如按年、按月折算计）。"
-        f.confidence = 0.65
+        f.detail = "全文未检出该要点所需的明确数值约定，请人工确认是否以其他表述方式约定（如按年、按月折算计）。"
+        f.confidence = 0.55
         return
 
     def ok(v: float) -> bool:
-        return {
-            "le": v <= limit,
-            "lt": v < limit,
-            "ge": v >= limit,
-            "gt": v > limit,
-            "eq": v == limit,
-        }.get(op, True)
+        return {"le": v <= limit, "lt": v < limit, "ge": v >= limit,
+                "gt": v > limit, "eq": v == limit}.get(op, True)
 
     bad = [(ln, v, s) for ln, v, s in found if not ok(v)]
     for ln, v, s in (bad or found)[:3]:
-        page, clause = ctx.locate(ln.text)
-        f.evidence.append(
-            {
-                "page": page or ln.page,
-                "clause": clause.label if clause else "",
-                "text": ln.text,
-                "bbox": [round(float(x), 1) for x in ln.bbox],
-            }
-        )
+        f.evidence.append(ctx.line_anchor(ln))
     if bad:
         ln, v, s = bad[0]
         f.status = ST_FAIL
-        f.detail = (
-            f"条款约定为 {v:g}{unit}（原文：{s}），"
-            f"不满足『{'≤' if op == 'le' else '≥'}{limit:g}{unit}』的监管要求。"
-        )
+        f.detail = (f"条款约定为 {v:g}{unit}（原文：{s}），"
+                    f"不满足『{'≤' if op == 'le' else '≥'}{limit:g}{unit}』的监管要求。")
         f.confidence = 1.0
     else:
         ln, v, s = found[0]
         f.status = ST_PASS
         f.detail = f"条款约定为 {v:g}{unit}（原文：{s}），符合要求。"
         f.confidence = 1.0
+    f.anchor_kind = "direct"
 
 
 def _eval_keyword_absent(cp, params, ctx: Context, f: Finding):
@@ -329,10 +716,12 @@ def _eval_keyword_absent(cp, params, ctx: Context, f: Finding):
         f.status = ST_FAIL
         f.detail = "条款中出现违规表述：" + "、".join(f"“{p}”" for p in hit_phrases)
         f.evidence = ev[:3]
+        f.anchor_kind = "direct"
         f.confidence = 0.95
     else:
         f.status = ST_PASS
-        f.detail = "未检出该类违规表述（已检索：" + "、".join(phrases[:4]) + ("等" if len(phrases) > 4 else "") + "）。"
+        f.detail = ("未检出该类违规表述（已检索：" + "、".join(phrases[:4])
+                    + ("等" if len(phrases) > 4 else "") + "）。")
         f.confidence = 0.9
 
 
@@ -359,6 +748,7 @@ def _eval_keyword_present(cp, params, ctx: Context, f: Finding):
                 if hits:
                     f.evidence.extend(hits)
                     break
+        f.anchor_kind = "direct" if f.evidence else ""
         f.confidence = 0.9
     else:
         f.status = ST_MISSING
@@ -373,97 +763,116 @@ def _eval_highlight(cp, params, ctx: Context, f: Finding):
     window = int(params.get("window", 60))
     min_ratio = float(params.get("min_bold_ratio", 0.5))
     strict = bool(params.get("strict", False))
+    kws = [norm(k) for k in keywords if norm(k)]
+    strong = [k for k in kws if "责任免除" in k or "除外责任" in k]
+    lines = ctx.lines
 
-    idx = None
-    for i, ln in enumerate(ctx.doc.lines):
-        t = norm(ln.text)
-        if len(t) <= 30 and any(norm(k) in t for k in keywords):
-            idx = i
-            break
+    def head_score(t: str) -> int:
+        n = norm(t)
+        if not n or len(n) > 44:
+            return 0
+        core = re.sub(r"^第[一二三四五六七八九十百零〇\d]{1,4}[章节条]", "", n)
+        bare = re.sub(r"^\d{1,2}(?:\.\d{1,2}){0,2}", "", core)
+        for k in (strong or kws):
+            if bare.startswith(k):
+                return 3
+        for k in kws:
+            if n.startswith(k):
+                return 2
+            if k in n and len(n) <= 30 and not n.endswith("。"):
+                return 1
+        return 0
+
+    idx, best = None, 0
+    for i, ln in enumerate(lines):
+        sc = head_score(ln.text)
+        if sc > best:
+            idx, best = i, sc
+            if sc == 3:
+                break
     if idx is None:
         f.status = ST_MISSING
         f.detail = "未找到“责任免除/除外责任”章节标题，条款结构可能不完整，请人工确认。"
         f.confidence = 0.6
         return
 
-    head_txt = norm(ctx.doc.lines[idx].text)
+    head_txt = norm(lines[idx].text)
     is_chapter = bool(RE_CHAPTER.match(head_txt))
-    end = min(len(ctx.doc.lines), idx + window)
+    depth = 0
+    nm = re.match(r"^(\d{1,2}(?:\.\d{1,2})+)", head_txt)
+    if nm:
+        depth = nm.group(1).count(".") + 1
+    elif idx > 0:
+        pm = re.fullmatch(r"\d{1,2}(?:\.\d{1,2})+", norm(lines[idx - 1].text))
+        if pm:
+            depth = pm.group(0).count(".") + 1
+
+    end = min(len(lines), idx + window)
     for j in range(idx + 1, end):
-        t = norm(ctx.doc.lines[j].text)
-        if is_chapter and RE_CHAPTER.match(t) and len(t) <= 30:
-            end = j
-            break
+        t = norm(lines[j].text)
         if RE_ARTICLE.match(t) and len(t) <= 40:
             end = j
             break
-        if not is_chapter and RE_CHAPTER.match(t) and len(t) <= 30:
+        if RE_CHAPTER.match(t) and len(t) <= 30:
             end = j
             break
+        if depth and j > idx + 1:
+            m2 = re.match(r"^(\d{1,2}(?:\.\d{1,2})+)", t)
+            if m2 and m2.group(1).count(".") + 1 <= depth:
+                end = j
+                break
 
-    region = ctx.doc.lines[idx:end]
-    bolds_all = [l for l in region if l.bold is not None]
-    if not bolds_all:
+    region = lines[idx:end]
+    styled = [l for l in region if l.bold is not None or l.shaded is not None]
+    if not styled:
         f.status = ST_REVIEW
-        f.detail = (
-            "本文件为扫描件（OCR 结果不含字体格式信息），无法自动判断免责条款是否加粗提示，已转为人工确认项。"
-            "建议人工核对原件中“责任免除”章节是否加粗、加框或变色。"
-        )
+        f.detail = ("本文件为扫描件（OCR 结果不含字体/底纹信息），无法自动判断免责条款是否显著提示，"
+                    "已转为人工确认项。建议人工核对原件中“责任免除”章节是否加粗、加框、变色或加底纹。")
         f.confidence = 0.0
-        page, clause = ctx.locate(region[0].text)
-        f.evidence = [
-            {
-                "page": page or region[0].page,
-                "clause": clause.label if clause else "",
-                "text": region[0].text,
-                "bbox": [round(float(x), 1) for x in region[0].bbox],
-            }
-        ]
+        f.evidence = [ctx.line_anchor(region[0])]
+        f.anchor_kind = "direct"
         return
 
+    def marked(l) -> bool:
+        return bool(l.bold) or bool(l.shaded)
+
     title_line = region[0]
-    title_bold = bool(title_line.bold)
+    title_marked = marked(title_line)
     body = [
         l for l in region[1:]
-        if l.bold is not None and len(norm(l.text)) > 8
+        if (l.bold is not None or l.shaded is not None) and len(norm(l.text)) > 8
         and not RE_ARTICLE.match(norm(l.text)) and not RE_CHAPTER.match(norm(l.text))
     ]
-    ratio = (sum(1 for l in body if l.bold) / len(body)) if body else 0.0
-    highlighted = (title_bold and ratio >= min_ratio) if strict else (title_bold or ratio >= min_ratio)
+    # 排除字号明显更小的脚注/释义行（如平安条款末尾 9pt 的名词注释），
+    # 它们不属于免责条款正文，混入分母会稀释显著标注比例。
+    if title_line.size:
+        body = [l for l in body if not (l.size and abs(float(l.size) - float(title_line.size)) > 1.2)]
+    ratio = (sum(1 for l in body if marked(l)) / len(body)) if body else 0.0
+    bold_n = sum(1 for l in body if l.bold)
+    shade_n = sum(1 for l in body if l.shaded)
+    highlighted = (title_marked and ratio >= min_ratio) if strict else (title_marked or ratio >= min_ratio)
 
-    page, clause = ctx.locate(title_line.text)
-    f.evidence = [
-        {
-            "page": page or title_line.page,
-            "clause": clause.label if clause else "",
-            "text": title_line.text,
-            "bbox": [round(float(x), 1) for x in title_line.bbox],
-        }
-    ]
-    for l in [x for x in body if not x.bold][:3]:
-        f.evidence.append(
-            {
-                "page": l.page,
-                "clause": clause.label if clause else "",
-                "text": l.text,
-                "bbox": [round(float(x), 1) for x in l.bbox],
-            }
-        )
+    f.evidence = [ctx.line_anchor(title_line)]
+    for l in [x for x in body if not marked(x)][:3]:
+        f.evidence.append(ctx.line_anchor(l))
+    f.anchor_kind = "direct"
 
     if highlighted:
         f.status = ST_PASS
         f.detail = (
-            f"免责章节标题{'已' if title_bold else '未'}加粗，正文加粗比例 {ratio:.0%}，"
-            f"形式上已具备“足以引起注意”的标识（实质明确说明义务仍须人工确认并留存证据）。"
+            f"免责章节标题{'已' if title_marked else '未'}显著标注，正文显著标注比例 {ratio:.0%}"
+            f"（加粗 {bold_n} 行、底纹 {shade_n} 行），形式上已具备“足以引起注意”的标识"
+            f"（实质明确说明义务仍须人工确认并留存证据）。"
         )
         f.confidence = 0.85
     else:
         f.status = ST_FAIL
         f.detail = (
-            f"免责章节标题未加粗，正文加粗比例仅 {ratio:.0%}（阈值 {min_ratio:.0%}）。"
-            "提示义务在形式上未达标，该免责条款存在被认定“不产生效力”的风险（保险法第十七条、司法解释二第十一条）。"
+            f"免责章节标题与正文均未显著标注，显著标注比例仅 {ratio:.0%}（阈值 {min_ratio:.0%}，"
+            "已检查加粗与底纹）。提示义务在形式上未达标，该免责条款存在被认定“不产生效力”的风险"
+            "（保险法第十七条、司法解释二第十一条）。"
         )
-        f.confidence = 0.9
+        f.confidence = 0.88
 
 
 def _eval_pair_conflict(cp, params, ctx: Context, f: Finding):
@@ -474,11 +883,13 @@ def _eval_pair_conflict(cp, params, ctx: Context, f: Finding):
         f.detail = params.get("conflict_message") or f"同时出现互斥表述：{a[0]} / {b[0]}"
         for p in (a[:1] + b[:1]):
             f.evidence.extend(ctx.find_positive_lines(p, limit=1))
+        f.anchor_kind = "direct"
         f.confidence = 0.9
     elif a:
         f.status = ST_REVIEW
         f.detail = f"出现“{a[0]}”表述，但未检出保险期间，无法判定是否属短期产品，请人工确认。"
         f.evidence = ctx.find_positive_lines(a[0], limit=1)
+        f.anchor_kind = "direct" if f.evidence else ""
         f.confidence = 0.5
     else:
         f.status = ST_PASS
@@ -489,10 +900,11 @@ def _eval_pair_conflict(cp, params, ctx: Context, f: Finding):
 def _eval_llm(cp, params, ctx: Context, f: Finding):
     if not (ctx.use_llm and ctx.llm and ctx.llm.enabled):
         f.status = ST_REVIEW
-        f.detail = "该要点需语义判定，当前未启用大模型，已转为人工确认项。"
+        f.detail = "该要点需语义判定，当前未启用大模型，已转为人工确认项（批注版会标出最相关条款）。"
         f.confidence = 0.0
         return
-    context, picked = _retrieve_clauses(ctx, params.get("retrieve") or [], int(params.get("max_clauses", 25)))
+    kws = params.get("retrieve") or _auto_keywords(cp)
+    context, _ = _retrieve_clauses(ctx, kws, int(params.get("max_clauses", 25)))
     if not context:
         f.status = ST_REVIEW
         f.detail = "未检索到相关条款，请人工确认。"
@@ -501,33 +913,164 @@ def _eval_llm(cp, params, ctx: Context, f: Finding):
     if not isinstance(result, dict):
         f.status = ST_REVIEW
         f.detail = f"大模型调用失败或返回格式异常（{ctx.llm.last_error or '未知错误'}），已转为人工确认。"
+        f.evidence = []  # 让后续关键词锚点兜底生效
         f.confidence = 0.0
         return
+    f.llm_assisted = True
     verdict = str(result.get("verdict", "")).strip()
     f.detail = str(result.get("reason", "")).strip()
-    f.evidence = _evidence_from_quotes(ctx, result.get("evidence") or [])
     ai_sug = str(result.get("suggestion", "")).strip()
-    if ai_sug:
-        f.suggestion = (f.suggestion + " ｜ 模型补充：" + ai_sug).strip(" ｜")
+
     if verdict.startswith("不合规"):
         f.status = ST_FAIL
-        f.confidence = 0.75
+        f.confidence = 0.78
     elif verdict.startswith("合规"):
         f.status = ST_PASS
-        f.confidence = 0.7
+        f.confidence = 0.72
     else:
         f.status = ST_REVIEW
-        f.confidence = 0.4
-    if not f.evidence and f.status == ST_FAIL:
+        f.confidence = 0.45
+
+    # 模型引文 → 原文坐标框（需人工确认项标为 related：最相关条款供核对）
+    ev = _evidence_from_quotes(ctx, result.get("evidence") or [], related=(f.status == ST_REVIEW))
+    if ev:
+        f.evidence = ev[:4]
+        f.anchor_kind = "related" if f.status == ST_REVIEW else "direct"
+    if ai_sug:
+        f.suggestion = (f.suggestion + " ｜ 模型补充：" + ai_sug).strip(" ｜")
+    if f.status == ST_FAIL and not ev:
         # 无原文锚点的结论不可直接作为不合规意见输出
         f.status = ST_REVIEW
-        f.detail += "（模型未能给出原文锚点，已降级为人工确认）"
+        f.detail += "（模型未能给出可定位的原文锚点，已降级为人工确认）"
+        f.anchor_kind = ""
+
+
+# --------------------------------------------------------------------- 大模型后处理
+def _llm_post(ctx: Context, kind: str, cp: dict, f: Finding) -> None:
+    """规则缺失项的模型复核 + 无锚点项的相关条款定位（在并发线程中执行）。"""
+    params = cp.get("params") or {}
+    kws = params.get("retrieve") or _anchor_keywords(cp)
+    context, _ = _retrieve_clauses(ctx, kws, 16, 9000)
+    if not context:
+        return
+    if kind == "recheck":
+        want_value = (cp.get("method") == "numeric")
+        res = ctx.llm.recheck(cp, context, ctx.doc.filename, missing_desc=f.detail, want_value=want_value)
+        if not isinstance(res, dict):
+            return
+        quote = str(res.get("quote") or "").strip()
+        ev = ctx.anchor_quote(quote, related=True) if len(quote) >= 4 else None
+        exists = res.get("exists")
+        reason = str(res.get("reason") or "").strip()
+
+        if want_value:
+            val = res.get("value")
+            num: Optional[float] = None
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                num = float(val)
+            elif isinstance(val, str):
+                num = _to_number(val)
+            if num is not None and ev:
+                # 回验：数值必须真实出现在模型摘录的原文里（阿拉伯或中文数字），防止模型算错/编造
+                cn = _cn_numeral(num)
+                nq = norm(quote) + norm(ev.get("text", ""))
+                if f"{num:g}" in nq or (cn and cn in nq):
+                    unit = params.get("unit", "")
+                    op = params.get("op", "le")
+                    limit = float(params.get("limit", 0))
+                    ok = {"le": num <= limit, "lt": num < limit, "ge": num >= limit,
+                          "gt": num > limit, "eq": num == limit}.get(op, True)
+                    f.status = ST_PASS if ok else ST_FAIL
+                    f.detail = (f"规则未直接匹配该句式，经大模型在原文定位：{quote}"
+                                f"（{num:g}{unit}，{'符合' if ok else '不满足'}要求）。" + (
+                                    f" {reason}" if reason else ""))
+                    f.evidence = [dict(ev, related=False)]
+                    f.anchor_kind = "direct"
+                    f.llm_assisted = True
+                    f.confidence = 0.72
+                    return
+            if ev:
+                f.status = ST_REVIEW
+                f.detail = ("规则未检出明确数值；大模型定位到相关条款但未能确认具体数值，请人工确认："
+                            + (reason or "条款可能授权另行约定") + f"（原文：{quote[:120]}）")
+                f.evidence = [ev]
+                f.anchor_kind = "related"
+                f.llm_assisted = True
+                f.confidence = 0.45
+            return
+
+        # keyword_present 类：模型确认“以其他表述实际包含”
+        if exists is True and ev:
+            f.status = ST_REVIEW
+            f.detail = ("规则未匹配到关键词，大模型在原文中找到疑似等价表述，请人工确认："
+                        + (reason or "") + f"（原文：{quote[:120]}）")
+            f.evidence = [ev]
+            f.anchor_kind = "related"
+            f.llm_assisted = True
+            f.confidence = 0.5
+        elif ev:
+            f.evidence = [ev]
+            f.anchor_kind = "related"
+            f.llm_assisted = True
+        elif exists is False:
+            # 模型复核确认条款确未以其他表述约定：保留疑似缺失，并记录已用大模型二次核对
+            f.detail = (f.detail + " 经大模型在原文中复核，未发现近义或替代表述"
+                        + (f"（{reason[:60]}）" if reason else "") + "。")
+            f.llm_assisted = True
+            f.confidence = max(f.confidence, 0.68)
+        return
+
+    # kind == "anchor"：让模型从候选条款中挑最相关原文（含需人工确认的语义要点）
+    res = ctx.llm.find_anchor(cp, context, ctx.doc.filename)
+    if not isinstance(res, dict):
+        return
+    evs = _evidence_from_quotes(ctx, res.get("quotes") or [], related=True)
+    if not evs:
+        return
+    old = [e for e in (f.evidence or []) if e.get("bbox")]
+    seen = {(e.get("page"), tuple(e.get("bbox") or [])) for e in evs}
+    merged = evs[:3] + [e for e in old if (e.get("page"), tuple(e.get("bbox") or [])) not in seen][:2]
+    f.evidence = merged
+    f.anchor_kind = "related"
+    f.llm_assisted = True
 
 
 def run_audit(doc: Document, clauses: List[Clause], checkpoints: List[dict],
               llm: Optional[LLMClient], use_llm: bool) -> List[Finding]:
     ctx = Context(doc, clauses, llm, use_llm)
-    findings = [evaluate(cp, ctx) for cp in checkpoints]
+    active = bool(use_llm and llm and llm.enabled)
+    rule_cps = [cp for cp in checkpoints if (cp.get("method") or "") != "llm"]
+    sem_cps = [cp for cp in checkpoints if (cp.get("method") or "") == "llm"]
+
+    findings: List[Finding] = [evaluate(cp, ctx) for cp in rule_cps]
+    if sem_cps:
+        if active:
+            with ThreadPoolExecutor(max_workers=min(6, len(sem_cps))) as ex:
+                findings.extend(list(ex.map(lambda cp: evaluate(cp, ctx), sem_cps)))
+        else:
+            findings.extend(evaluate(cp, ctx) for cp in sem_cps)
+
+    if active:
+        cp_by_id = {cp.get("id"): cp for cp in checkpoints}
+        jobs = []
+        for f in findings:
+            if f.status not in (ST_MISSING, ST_REVIEW):
+                continue
+            cp = cp_by_id.get(f.cid) or {}
+            m = cp.get("method") or ""
+            if m == "llm":
+                # 模型判定需人工确认但没给出可定位的引文：再让模型单独定位一次相关条款
+                if not _has_bbox(f):
+                    jobs.append(("anchor", cp, f))
+            elif not _has_direct(f):
+                if m in ("numeric", "keyword_present"):
+                    jobs.append(("recheck", cp, f))
+                else:
+                    jobs.append(("anchor", cp, f))
+        if jobs:
+            with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as ex:
+                list(ex.map(lambda job: _llm_post(ctx, job[0], job[1], job[2]), jobs))
+
     findings.sort(key=lambda f: f.sort_key())
     return findings
 

@@ -68,7 +68,8 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
     if meta.get("annotated") == "是":
         L.append("")
         L.append(f"> 批注版 PDF 已随附（同名 `_批注版.pdf`）：在原件的**副本**上逐条框选命中条款并加页边便签，"
-                 f"末页附摘要，可用阅读器「注释」面板逐条采纳或删除。**原件未作任何修改**。")
+                 f"文首置顶「预审批注摘要」页（原件页码同步标注为 P原页），可用阅读器「注释」面板逐条采纳或删除。"
+                 f"**原件未作任何修改**。")
     L.append("")
     L.append("## 一、结论概览")
     L.append("")

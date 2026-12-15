@@ -1,6 +1,6 @@
 pack: 机动车辆保险（交强险+商业车险）
-version: 0.1.0
-updated: "2026-12-14"
+version: 0.2.0
+updated: "2026-12-16"
 owner: 合规部
 applies_to: [车险]
 
@@ -65,3 +65,79 @@ checkpoints:
     suggestion: 免责情形逐项与保险责任对应，删除扩张性免责；对指定维修等限制性约定改为"不影响赔偿权利，仅影响定损方式"。
     basis: [LAW-INS-19, LAW-INS-30, JR2-09]
     applies_to: [车险, 财产险, 责任险]
+
+  - id: AUTO-005
+    title: 保险期间与责任起讫时间是否明确
+    level: 高
+    category: 期限条款
+    method: keyword_present
+    params:
+      keywords: ["保险期间", "责任起讫", "起止时间", "生效时间"]
+      mode: "any"
+    requirement: "保险销售行为管理办法第十三条：保险期间与责任起讫时间属于保险合同必备要素，必须明确。"
+    suggestion: "写明保险期间起止时点（精确到日/时）、保单生效与责任开始的关系，以及续保衔接规则。"
+    basis: ["SALE-13", "AUTO-CLAUSE"]
+    applies_to: ["车险"]
+  - id: AUTO-006
+    title: 第三者责任险的赔偿限额与责任限额是否载明
+    level: 高
+    category: 责任范围
+    method: keyword_present
+    params:
+      keywords: ["赔偿限额", "责任限额", "保险金额", "每次事故"]
+      mode: "any"
+    requirement: "机动车综合商业保险示范条款及交强险条例：责任限额（每次事故限额、累计限额）应在条款或保单中明确载明。"
+    suggestion: "列明交强险各分项限额及商业三者险每次事故/累计赔偿限额，并说明各分项责任的限额关系。"
+    basis: ["AUTO-CLAUSE", "LAW-INS-65"]
+    applies_to: ["车险"]
+  - id: AUTO-007
+    title: 车辆损失险的赔偿处理（修复、推定全损、残值）是否明确
+    level: 中
+    category: 理赔程序
+    method: llm
+    params:
+      ask: "核对机动车损失保险的赔偿处理：修复费用承担、推定全损的认定标准、残值归属与折价、施救费承担等是否明确；存在“按新车购置价赔付但扣除折旧过高”“残值一律归保险人且不折价”等不清或不公表述的，判不合规或需人工确认并引用原文。"
+      retrieve: ["机动车损失保险", "车辆损失", "修复", "推定全损", "残值", "施救", "折旧"]
+      max_clauses: 20
+    requirement: "保险法第五十七条、车险示范条款：施救费用另行承担；赔偿处理应公平明确，残值处理应有约定。"
+    suggestion: "写明修复与推定全损的认定标准、残值折归方式、施救费另行计算及不足额投保的比例赔付规则。"
+    basis: ["AUTO-CLAUSE", "LAW-INS-57"]
+    applies_to: ["车险"]
+  - id: AUTO-008
+    title: 事故通知义务与时限是否明确合理
+    level: 中
+    category: 理赔程序
+    method: keyword_present
+    params:
+      keywords: ["及时通知|立即通知|48小时|48 小时|通知保险人|报案"]
+      mode: "any"
+    requirement: "保险法第二十一条：知道保险事故发生后应及时通知保险人；未及时通知仅对无法确定的部分免责。"
+    suggestion: "写明报案方式与合理时限（如 48 小时内），并注明未及时通知的免责仅限无法确定的部分，不得一律拒赔。"
+    basis: ["LAW-INS-21"]
+    applies_to: ["车险"]
+  - id: AUTO-009
+    title: 无赔款优待、费率浮动与保费调整规则是否清晰披露
+    level: 高
+    category: 销售误导
+    method: llm
+    params:
+      ask: "核对条款/费率说明中无赔款优待系数、费率浮动、浮动范围及保费调整规则是否清晰、是否与监管浮动范围一致；存在承诺固定折扣或未披露浮动上限的，判不合规或需人工确认并引用原文。"
+      retrieve: ["无赔款优待", "费率浮动", "保险费", "调整", "折扣", "浮动系数", "优待系数"]
+      max_clauses: 20
+    requirement: "保险销售行为管理办法第十七条、车险综合改革相关规定：费率浮动规则与保费调整应真实、准确、清晰披露。"
+    suggestion: "写明无赔款优待与费率浮动的计算方法、上下限及适用条件，不得以“最低折扣”等绝对化表述误导。"
+    basis: ["SALE-17", "SALE-13", "AUTO-CLAUSE"]
+    applies_to: ["车险"]
+  - id: AUTO-010
+    title: 免责情形（驾驶人资格、酒驾、逃逸等）是否合法合理
+    level: 中
+    category: 条款效力
+    method: llm
+    params:
+      ask: "逐条检查机动车保险责任免除：驾驶人无证/暂扣期间驾驶、醉酒驾驶、肇事逃逸、未按规定检验等免责情形是否与法律和示范条款一致、有无明显扩大（如“任何违法违规行为一律拒赔”）；发现兜底性、扩大化免责的判不合规或需人工确认并引用原文。"
+      retrieve: ["责任免除", "驾驶人", "酒后", "醉酒", "逃逸", "未按规定检验", "不承担"]
+      max_clauses: 20
+    requirement: "保险法第十七条、第十九条及车险示范条款：免责条款须显著提示，不得以兜底条款不合理免除保险人责任。"
+    suggestion: "将免责情形与示范条款逐项对齐，删除兜底性免责表述，对免责条款加粗/底纹提示并履行明确说明义务。"
+    basis: ["LAW-INS-19", "LAW-INS-17", "AUTO-CLAUSE"]
+    applies_to: ["车险"]

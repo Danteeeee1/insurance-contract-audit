@@ -98,7 +98,9 @@ check(st4["n_box"] >= 6, f"至少框选 6 处原文（实际 {st4['n_box']}）")
 check(st4["n_note"] >= 6, f"至少挂 6 条便签（实际 {st4['n_note']}）")
 check(st4["n_skip"] == 0, f"没有添加失败的注释（实际失败 {st4['n_skip']}）")
 d4 = fitz.open(out4)
-check(d4.page_count == doc.page_count + 1, f"页数 = 原件 {doc.page_count} + 摘要 1（实际 {d4.page_count}）")
+shift4 = st4["summary_pages"]
+check(d4.page_count == doc.page_count + shift4,
+      f"页数 = 置顶摘要 {shift4} 页 + 原件 {doc.page_count}（实际 {d4.page_count}）")
 check(len(d4.get_toc()) >= 6, f"写入目录便于跳转（实际 {len(d4.get_toc())} 条）")
 # 批注必须锚定在原文范围内，且不越出页面
 bad = 0
@@ -108,11 +110,113 @@ for p in d4:
         if r.x0 < -1 or r.y0 < -1 or r.x1 > p.rect.width + 1 or r.y1 > p.rect.height + 1:
             bad += 1
 check(bad == 0, f"注释均在页面范围内（越界 {bad} 个）")
-tp = d4[-1].get_text()
-check("预审批注摘要" in tp, "末页为批注摘要")
-check("问题清单" in tp, "摘要含问题清单")
+front = "".join(d4[i].get_text() for i in range(shift4))
+check("预审批注摘要" in front, f"摘要置于批注版最前（前 {shift4} 页）")
+check("问题清单" in front, "摘要含问题清单")
+check("需人工确认" in front and "已在原文框出最相关条款" in front, "摘要含需人工确认分区并说明原文已框选")
+# 需人工确认项也必须在原文落框：每条都应有 evidence bbox 且 anchor_kind==related
+rev = [f for f in fs if f.status == "需人工确认"]
+check(bool(rev) and all(f.evidence and f.evidence[0].get("bbox") for f in rev),
+      f"需人工确认项全部在原文标出（{len(rev)} 项）")
+check(st4["total_review"] > 0 and st4["anchored_review"] == st4["total_review"],
+      f"批注版需人工确认全部锚定（{st4['anchored_review']}/{st4['total_review']}）")
+# 摘要页只允许“全文未定位”便签（贴在对应条目右侧），不得有框
+sum_sq = 0
+sum_notes = []
+for i in range(shift4):
+    pg = d4[i]
+    for a in pg.annots():
+        if a.type[1] == "Square":
+            sum_sq += 1
+        elif a.type[1] == "Text":
+            sum_notes.append((i + 1, a.info.get("title", ""), fitz.Rect(a.rect)))
+check(sum_sq == 0, f"摘要页不带框选（实际 {sum_sq} 个）")
+check(len(sum_notes) == len(st4["unanchored"]),
+      f"全文未定位项的便签改挂摘要条目旁（{len(sum_notes)}/{len(st4['unanchored'])}）")
+bad_sum = []
+for pno, ttl, ar in sum_notes:
+    pg = d4[pno - 1]
+    cid = ttl.split("]")[-1].strip().split("·")[0]
+    hit = None
+    for blk in pg.get_text("dict")["blocks"]:
+        for ln in blk.get("lines", []):
+            txt = "".join(s["text"] for s in ln["spans"])
+            if cid and cid in txt:
+                hit = ln["bbox"]
+                break
+        if hit:
+            break
+    if not hit or not (hit[1] - 5 <= ar.y0 <= hit[3] + 5) or ar.x0 < hit[2] - 2:
+        bad_sum.append(cid)
+check(not bad_sum, f"摘要便签与其条目同行且位于右侧（异常 {bad_sum}）")
+# 正文页便签必须贴在它自己的框右侧、同高或上下最近一行内（不遮原文、不远离）
+adj_bad = []
+for pi in range(shift4, d4.page_count):
+    pg = d4[pi]
+    sq, tx = {}, []
+    for a in pg.annots():
+        t = a.info.get("title", "")
+        if a.type[1] == "Square":
+            sq.setdefault(t, []).append(fitz.Rect(a.rect))
+        elif a.type[1] == "Text":
+            tx.append((t, fitz.Rect(a.rect)))
+    words = pg.get_text("words")
+    for t, ar in tx:
+        rects = sq.get(t) or []
+        if not rects:
+            adj_bad.append((pi + 1, t, "无对应框"))
+            continue
+        best = min(rects, key=lambda r: max(0.0, max(r.y0 - ar.y1, ar.y0 - r.y1)))
+        gapy = max(0.0, max(best.y0 - ar.y1, ar.y0 - best.y1))
+        if gapy > 24 or ar.x0 < best.x1 - 2:
+            adj_bad.append((pi + 1, t, round(gapy, 1)))
+        for w in words:
+            if w[2] > ar.x0 + 1 and w[0] < ar.x1 - 1 and w[3] > ar.y0 + 1 and w[1] < ar.y1 - 1:
+                adj_bad.append((pi + 1, t, "压住原文"))
+                break
+check(not adj_bad, f"正文便签均紧贴各自框的右侧（异常 {adj_bad[:3]}）")
+# 原件页在批注版中整体后移 shift4
+check("预审批注摘要" not in d4[shift4].get_text()[:200], "摘要后紧接原件第 1 页")
 d4.close()
 os.remove(out4)
+
+print("[用例 5] 目录页排除与正文条款识别（真实条款件）")
+real = os.path.join(SAMPLE, "real_cases")
+p10 = os.path.join(real, "10_平安养老_个人综合意外伤害保险2020版条款.pdf")
+p08 = os.path.join(real, "08_华贵人寿_华贵大麦2026_定期寿险条款.pdf")
+p01 = os.path.join(real, "01_平安人寿_盛世福2025_重大疾病保险条款.pdf")
+if all(os.path.exists(x) for x in (p10, p08, p01)):
+    d10 = load_document(p10)
+    check(d10.toc_pages == [1, 2, 3], f"点线目录页识别为 1–3 页（实际 {d10.toc_pages}）")
+    check(all(l.page >= 4 for l in d10.body_lines), "目录页行不进入正文行")
+    cl10 = parse_clauses(d10)
+    check(len(cl10) >= 10 and all(c.page >= 4 for c in cl10),
+          f"条款全部锚定在正文页（{len(cl10)} 条，页 {sorted(set(c.page for c in cl10))[:3]}…）")
+    check(cl10[0].label.endswith("1.1 保险合同的构成"), f"编号体例切出「1.1 保险合同的构成」（实际 {cl10[0].label}）")
+    cps10 = load_checkpoints([packs["common.yaml"], packs["accident.yaml"]], regs)
+    fs10 = run_audit(d10, cl10, cps10, None, use_llm=False)
+    ev_pages = {e["page"] for f in fs10 for e in f.evidence}
+    check(all(p not in d10.toc_pages for p in ev_pages), f"命中证据不落在目录页（证据页 {sorted(ev_pages)}）")
+    out5 = os.path.join(tempfile.gettempdir(), "ia_selftest_annot_toc.pdf")
+    annotate_pdf(p10, fs10, out_path=out5, summary=summarize(fs10), meta={"packs": "通用+意外"})
+    d5 = fitz.open(out5)
+    annot_pages = {p.number + 1 for p in d5 if sum(1 for _ in (p.annots() or []))}
+    check(bool(annot_pages) and not (annot_pages & set(d10.toc_pages)),
+          f"批注落在正文页而非目录页（分布 {sorted(annot_pages)}）")
+    d5.close()
+    os.remove(out5)
+
+    d08 = load_document(p08)
+    check(d08.toc_pages == [1], f"首页条款索引识别为目录页（实际 {d08.toc_pages}）")
+    cl08 = parse_clauses(d08)
+    check(cl08 and cl08[0].page == 2 and cl08[0].label == "1.1 基本保险金额",
+          f"折行标题拼回「1.1 基本保险金额」（实际 {cl08[0].label if cl08 else '无'}）")
+
+    d01 = load_document(p01)
+    check(d01.toc_pages == [1], f"首页阅读指引/索引识别为目录页（实际 {d01.toc_pages}）")
+    cl01 = parse_clauses(d01)
+    check(cl01 and cl01[0].label == "1.1 保险金额" and cl01[0].page == 2,
+          f"同排多文本块切出「1.1 保险金额」（实际 {cl01[0].label if cl01 else '无'}）")
 
 print()
 if fails:

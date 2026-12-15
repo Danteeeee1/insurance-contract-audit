@@ -6,8 +6,11 @@
    - 原文与排版完全不动，可用阅读器的「注释」面板逐条查看、逐条删除；
    - 扫描件同样适用（注释与字层无关）。
 2. 只描边、不填充 —— 实测带填充色会遮住被审查的条款原文。
-3. 每条意见带原文锚点（页码 + 坐标框），缺失类意见挂在该页页边，不假装有原文。
-4. 末尾追加「批注摘要」页，并写入 PDF 目录，便于按图索骥。
+3. 每条意见带原文锚点（页码 + 坐标框）：不合规/疑似缺失框出命中行；
+   需人工确认与缺失项也会框出“最相关条款原文”（点划线/点线区分），
+   只有全文完全找不到相关表述时才不画框、在页边便签里写明“全文未检出”。
+4. **预审批注摘要放在批注版最前面**（摘要在前、原件在后，PDF 书签页码按批注版换算），
+   打开文件先看到结论清单，再翻到原件核对框选处。
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ except Exception:  # pragma: no cover
     import fitz  # type: ignore
 
 from .engine import ST_FAIL, ST_MISSING, ST_PASS, ST_REVIEW, Finding
+from .loader import detect_toc_pages
 
 # 风险等级配色（与界面、报告同一套语义：红→红、高→橙、中→黄、提示→蓝）
 LEVEL_COLOR = {
@@ -36,11 +40,12 @@ DEFAULT_STATUSES = (ST_FAIL, ST_MISSING, ST_REVIEW)
 
 # 状态 → (线宽, 虚线样式)
 STYLE = {
-    ST_FAIL: (1.6, None),
-    ST_MISSING: (1.3, [4, 2]),
-    ST_REVIEW: (1.1, [2, 2]),
+    ST_FAIL: (1.6, None),            # 实线
+    ST_MISSING: (1.3, [4, 2]),       # 虚线
+    ST_REVIEW: (1.15, [2, 2]),       # 点线
     ST_PASS: (1.0, None),
 }
+RELATED_DASHES = [5, 2, 1.2, 2]      # 相关条款（人工核对锚点）：点划线
 
 FONT_CANDIDATES = (
     "C:/Windows/Fonts/msyh.ttc",
@@ -58,9 +63,14 @@ def _font() -> Optional[str]:
     return None
 
 
-def note_text(f: Finding, max_basis: int = 2) -> str:
+def note_text(f: Finding, max_basis: int = 2, related: bool = False,
+              no_anchor: bool = False) -> str:
     """便签里显示的批注正文（阅读器注释面板中可见）。"""
     L = [f"[{f.level}] {f.status} · {f.cid}"]
+    if related:
+        L.append("锚点说明：框选的是与本要点最相关的条款原文，供人工核对；不代表系统已认定此处违规。")
+    elif no_anchor:
+        L.append("锚点说明：全文未定位到相关条款原文，请通读原件人工确认。")
     L.append(f"审查要点：{f.title}")
     if f.detail:
         L.append(f"问题说明：{f.detail}")
@@ -73,7 +83,10 @@ def note_text(f: Finding, max_basis: int = 2) -> str:
         for b in f.basis[:max_basis]:
             flag = "" if b.get("verified") else "（条号待法务复核）"
             L.append(f"  · {b['citation']}{flag}")
-    L.append(f"置信度：{f.confidence:.2f} · 方法：{f.method} · 要点包：{f.pack}")
+    L.append(
+        f"置信度：{f.confidence:.2f} · 方法：{f.method}"
+        f"{' · 大模型参与' if f.llm_assisted else ''} · 要点包：{f.pack}"
+    )
     L.append("—— 机器预审意见，须人工复核，不构成法律意见")
     return "\n".join(L)
 
@@ -96,23 +109,70 @@ def _ensure_pdf(src: str) -> Tuple[str, Optional[str]]:
     return tmp, tmp
 
 
-def _place(used: Dict[int, List[float]], pno: int, prefer_y: float,
-           page_rect, gap: float = 20.0) -> "fitz.Point":
-    """在页边为便签图标找位置：尽量贴着锚定行，避免同一页图标叠在一起。"""
-    x = page_rect.width - 26
-    y = min(max(prefer_y, 24.0), page_rect.height - 30)
-    for _ in range(80):
-        if all(abs(y - u) >= gap for u in used.get(pno, [])):
+_ICON_W = 16.0   # 便签图标宽度（pt）
+_ICON_H = 16.0
+
+
+def _page_words(page, cache: Dict[int, List[tuple]]) -> List[tuple]:
+    """按页缓存文字词框，用于把便签放到“不遮原文、紧贴原文”的位置。"""
+    try:
+        key = page.xref
+    except Exception:
+        key = id(page)
+    if key not in cache:
+        try:
+            cache[key] = [w for w in page.get_text("words") if len(w) >= 4]
+        except Exception:
+            cache[key] = []
+    return cache[key]
+
+
+def _note_x(page, words: List[tuple], box_x1: float, y: float) -> float:
+    """给定图标顶部 y，返回紧贴原文右侧且不压字的 x（图标落在该行文字右边的空白处）。"""
+    y0, y1 = y + 1.0, y + _ICON_H - 2.0
+    right = 0.0
+    for w in words:
+        wx0, wy0, wx1, wy1 = float(w[0]), float(w[1]), float(w[2]), float(w[3])
+        if wy1 > y0 and wy0 < y1 and wx1 > right:
+            right = wx1
+    gap = 4.0
+    x = max(float(box_x1) + gap, right + gap)
+    # 图标完整留在页面内（右边至少留 3pt）
+    return min(max(x, 2.0), page.rect.width - _ICON_W - 3.0)
+
+
+def _place(used: Dict[int, List[tuple]], pno: int, prefer_y: float,
+           page_rect, page=None, words: Optional[List[tuple]] = None,
+           box_x1: float = 0.0) -> "fitz.Point":
+    """为便签图标找位置：优先贴住锚定原文行右侧、与该行同高；
+    若同页已有便签重叠，则上下方向找**最近**空位（不再一律下推或回卷到页顶），
+    每个候选位置都按该行文字避让，保证图标不盖住原文。"""
+    y_min, y_max = 18.0, page_rect.height - _ICON_H - 10.0
+    base = min(max(prefer_y - 2.0, y_min), y_max)
+    step = _ICON_H + 2.0
+    words = words or []
+    occ = used.setdefault(pno, [])
+    chosen = None
+    for k in range(0, 60):
+        for y in ([base] if k == 0 else [base + k * step, base - k * step]):
+            if not (y_min <= y <= y_max):
+                continue
+            x = _note_x(page, words, box_x1, y) if page is not None else max(
+                box_x1 + 4.0, page_rect.width - _ICON_W - 14.0)
+            if all(abs(x - ux) >= _ICON_W + 1.0 or abs(y - uy) >= step for ux, uy in occ):
+                chosen = (x, y)
+                break
+        if chosen is not None:
             break
-        y += gap
-        if y > page_rect.height - 30:  # 到底后回到顶部继续找空位
-            y = 24.0
-    used.setdefault(pno, []).append(y)
-    return fitz.Point(x, y)
+    if chosen is None:
+        x = _note_x(page, words, box_x1, base) if page is not None else page_rect.width - _ICON_W - 14.0
+        chosen = (x, base)
+    occ.append(chosen)
+    return fitz.Point(chosen[0], chosen[1])
 
 
-def _add_box(page, rect: "fitz.Rect", f: Finding) -> bool:
-    """给命中行描一个框；返回是否成功。"""
+def _add_box(page, rect: "fitz.Rect", f: Finding, related: bool = False) -> bool:
+    """给命中行（或最相关条款行）描一个框；返回是否成功。"""
     if rect is None or rect.is_empty or rect.width < 2 or rect.height < 2:
         return False
     r = fitz.Rect(rect)
@@ -122,14 +182,17 @@ def _add_box(page, rect: "fitz.Rect", f: Finding) -> bool:
         return False
     color = LEVEL_COLOR.get(f.level, MUTED)
     width, dashes = STYLE.get(f.status, (1.2, None))
+    if related:
+        width, dashes = 1.1, RELATED_DASHES
+    subject = ("相关条款｜" if related else "") + f"{f.status}｜{f.title}"
     try:
         annot = page.add_rect_annot(r)
         annot.set_colors(stroke=color)      # 只描边：填充会遮住条款原文
         annot.set_border(width=width, dashes=dashes) if dashes else annot.set_border(width=width)
         annot.set_info(
-            title=f"[{f.level}] {f.cid}",
-            subject=f"{f.status}｜{f.title}",
-            content=note_text(f),
+            title=f"[{f.level}] {f.cid}{'·相关' if related else ''}",
+            subject=subject[:180],
+            content=note_text(f, related=related),
         )
         annot.update()
         return True
@@ -137,15 +200,18 @@ def _add_box(page, rect: "fitz.Rect", f: Finding) -> bool:
         return False
 
 
-def _add_note(page, point: "fitz.Point", f: Finding) -> bool:
+def _add_note(page, point: "fitz.Point", f: Finding, related: bool = False,
+              no_anchor: bool = False) -> bool:
     """页边便签（扫描件同样可用，不依赖字层）。"""
     color = LEVEL_COLOR.get(f.level, MUTED)
     icon = {"不合规": "Comment", "疑似缺失": "Help", "需人工确认": "Note"}.get(f.status, "Note")
+    subject = ("相关条款｜" if related else "") + f"{f.status}｜{f.title}"
     try:
-        annot = page.add_text_annot(point, note_text(f), icon=icon)
+        annot = page.add_text_annot(point, note_text(f, related=related, no_anchor=no_anchor), icon=icon)
         annot.set_colors(stroke=color)
-        annot.set_info(title=f"[{f.level}] {f.cid}", subject=f"{f.status}｜{f.title}",
-                       content=note_text(f))
+        annot.set_info(title=f"[{f.level}] {f.cid}{'·相关' if related else ''}",
+                       subject=subject[:180],
+                       content=note_text(f, related=related, no_anchor=no_anchor))
         annot.update()
         return True
     except Exception:
@@ -173,71 +239,90 @@ def _wrap(font: "fitz.Font", text: str, size: float, max_w: float) -> List[str]:
     return out or [""]
 
 
-def _summary_pages(doc, findings: List[Finding], summary: Dict[str, int],
+def _build_summary(ref_rect, findings: List[Finding], summary: Dict[str, int],
                    meta: Dict[str, str], page_of: Dict[str, int],
-                   no_anchor: Optional[set] = None) -> int:
+                   no_anchor: Optional[set] = None) -> Tuple["fitz.Document", Dict[str, int]]:
+    """生成独立的摘要文档（随后整段插入到批注版最前面）。"""
     no_anchor = no_anchor or set()
-    """在末尾追加摘要页（不插在开头，避免打乱与意见书一致的页码）。"""
     font_path = _font()
     font = fitz.Font(fontfile=font_path) if font_path else fitz.Font("helv")
-    ref = doc[-1].rect if doc.page_count else fitz.Rect(0, 0, 595.28, 841.89)
-    W, H = ref.width, ref.height
+    fname = "iaf" if font_path else "helv"
+    W, H = ref_rect.width, ref_rect.height
     M = 56.0
     max_w = W - 2 * M
 
     NAVY, INK, MUTED_T = (0.09, 0.20, 0.36), (0.15, 0.18, 0.22), (0.42, 0.46, 0.51)
-    blocks: List[Tuple[str, float, tuple, float]] = []
+    blocks: List[Tuple[str, float, tuple, float, str, str]] = []
 
-    def add(t: str, size: float = 9.2, color=INK, gap: float = 3.0):
-        blocks.append((t, size, color, gap))
+    def add(t: str, size: float = 9.2, color=INK, gap: float = 3.0, section: str = "",
+            cid: str = ""):
+        blocks.append((t, size, color, gap, section, cid))
 
     problems = [f for f in findings if f.status in (ST_FAIL, ST_MISSING)]
-    problems.sort(key=lambda f: (page_of.get(f.cid, 99), f.level, f.cid))  # 与标题"按页码"一致
+    problems.sort(key=lambda f: (page_of.get(f.cid, 999), f.level, f.cid))
     reviews = [f for f in findings if f.status == ST_REVIEW]
-    reviews.sort(key=lambda f: (page_of.get(f.cid, 99), f.level, f.cid))
+    reviews.sort(key=lambda f: (page_of.get(f.cid, 999), f.level, f.cid))
 
     def loc(f) -> str:
-        return "全文" if f.cid in no_anchor else f"P{page_of.get(f.cid, 0)}"
+        if f.cid in no_anchor:
+            return "全文"
+        pg = page_of.get(f.cid, 0)
+        return f"原件P{pg}" if pg else "全文"
 
     add("预审批注摘要", 15.0, NAVY, 0.0)
     add(f"文件：{meta.get('filename', '')}", 8.6, MUTED_T, 6)
-    add(f"审查时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}　　要点包：{meta.get('packs', '')}",
+    add(f"审查时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}　　要点包：{meta.get('packs', '')}"
+        f"　　审查方式：{'规则引擎 + 大模型语义辅助' if meta.get('use_llm') == '是' else '纯离线规则'}",
         8.6, MUTED_T, 2)
     add(f"总要点 {summary.get('总要点数', 0)}　·　不合规 {summary.get('不合规', 0)}"
         f"（其中红线 {summary.get('红线不合规', 0)}）　·　疑似缺失 {summary.get('疑似缺失', 0)}"
         f"　·　需人工确认 {summary.get('需人工确认', 0)}　·　通过 {summary.get('通过', 0)}",
         9.2, INK, 8)
-    add("读法：红框=红线、橙框=高、黄框=中、蓝框=提示；实线=不合规，虚线=疑似缺失，点线=需人工确认。"
+    add("读法：红框=红线、橙框=高、黄框=中、蓝框=提示；实线=命中违规，虚线=疑似缺失，"
+        "点线=需人工确认；点划线框=系统定位的“最相关条款原文”（供人工核对，不代表已认定违规）。"
         "页边便签含结论、依据与修改建议，可在阅读器「注释」面板逐条查看。", 8.4, MUTED_T, 3)
-    add("本页为系统追加的摘要页，不属于合同原文；原件内容未作任何修改。", 8.4, MUTED_T, 3)
+    add("本摘要位于批注版最前，原件从摘要页之后开始；下列页码均为原件页码，PDF 书签已换算为批注版页码。"
+        "摘要页为系统追加，不属于合同原文；原件内容未作任何修改。", 8.4, MUTED_T, 3)
 
     if problems:
-        add("问题清单（按页码）", 10.6, NAVY, 12)
+        add("问题清单（按原件页码）", 10.6, NAVY, 12, "问题清单")
         for f in problems:
-            add(f"P{page_of.get(f.cid, 0)}　[{f.level}] {f.status}　{f.cid}　{f.title}", 9.0, INK, 3)
+            tag = "（相关条款）" if f.anchor_kind == "related" else ""
+            add(f"{loc(f)}　[{f.level}] {f.status}　{f.cid}　{f.title}{tag}", 9.0, INK, 3,
+                cid=f.cid)
             if f.detail:
                 add(f"　　{f.detail}", 8.4, MUTED_T, 1)
     if reviews:
-        add("需人工确认（系统不做推断）", 10.6, NAVY, 12)
+        add("需人工确认（系统不做推断；已在原文框出最相关条款）", 10.6, NAVY, 12, "需人工确认")
         for f in reviews:
-            add(f"P{page_of.get(f.cid, 0)}　[{f.level}] {f.cid}　{f.title}", 8.8, INK, 2)
+            tag = "" if f.cid in no_anchor else "　（已标原文）"
+            add(f"{loc(f)}　[{f.level}] {f.cid}　{f.title}{tag}", 8.8, INK, 2,
+                cid=f.cid)
+            if f.detail:
+                add(f"　　{f.detail}", 8.2, MUTED_T, 1)
 
-    page = doc.new_page(width=W, height=H)
+    sdoc = fitz.open()
+    page = sdoc.new_page(width=W, height=H)
     if font_path:
         page.insert_font(fontname="iaf", fontfile=font_path)
-    fname = "iaf" if font_path else "helv"
     y = M
-    for text, size, color, gap in blocks:
+    sec_pages: Dict[str, int] = {}
+    entry_pos: Dict[str, Tuple[int, float]] = {}   # cid -> (摘要文档内页索引, 条目首行顶部 y)
+    for text, size, color, gap, section, cid in blocks:
+        if section and section not in sec_pages:
+            sec_pages[section] = page.number + 1
         y += gap
         for ln in _wrap(font, text, size, max_w):
             if y + size * 1.6 > H - M:
-                page = doc.new_page(width=W, height=H)
+                page = sdoc.new_page(width=W, height=H)
                 if font_path:
                     page.insert_font(fontname="iaf", fontfile=font_path)
                 y = M
+            if cid and cid not in entry_pos:
+                entry_pos[cid] = (page.number, y)
             page.insert_text((M, y + size), ln, fontsize=size, fontname=fname, color=color)
             y += size * 1.62
-    return page.number + 1
+    return sdoc, sec_pages, entry_pos
 
 
 def annotate_pdf(src: str, findings: Sequence[Finding], out_path: str = "",
@@ -264,59 +349,126 @@ def annotate_pdf(src: str, findings: Sequence[Finding], out_path: str = "",
     meta.setdefault("filename", os.path.basename(src))
 
     doc = fitz.open(pdf_path)
+    ref_rect = doc[0].rect if doc.page_count else fitz.Rect(0, 0, 595.28, 841.89)
     n_box = n_note = n_skip = 0
-    used: Dict[int, List[float]] = {}
+    used: Dict[int, List[tuple]] = {}     # 原件页：已放置的便签图标 (x, y)
+    words_cache: Dict[int, List[tuple]] = {}
     page_of: Dict[str, int] = {}
-    no_anchor: set = set()   # 全文未检出（没有原文可锚定），摘要里标「全文」
+    no_anchor: set = set()     # 全文未定位到相关条款
+    anchored: set = set()      # 至少框出一处原文
+    related_cids: set = set()  # 框出的是“最相关条款”而非直接命中
     n_total_pages = doc.page_count
 
+    # 目录页兜底：证据万一落在目录页（索引文字），不画框、不挂便签，改挂正文首页
+    toc_pages: set = set()
+    try:
+        probe_lines = []
+        for pg in doc:
+            probe_lines.extend((pg.number + 1, t) for t in pg.get_text("text").splitlines())
+        toc_pages = set(detect_toc_pages(probe_lines))
+    except Exception:
+        toc_pages = set()
+    body_index = next((i for i in range(n_total_pages) if (i + 1) not in toc_pages), 0)
+
+    pending_unanchor: List[Finding] = []   # 全文未定位：便签改挂到置顶摘要对应条目旁
     for f in sorted(findings, key=lambda x: (x.level, x.cid)):
         if f.status not in statuses:
             continue
-        ev = [e for e in (f.evidence or []) if e.get("page")]
-        noted = False  # 同一要点只挂一个便签，多个命中位置只画框，避免重复内容刷屏
-        if ev:
-            for e in ev[:max_evidence]:
-                pno = min(max(int(e["page"]), 1), n_total_pages) - 1
-                page = doc[pno]
-                page_of.setdefault(f.cid, pno + 1)
-                ok_box = False
-                bbox = e.get("bbox") or []
-                if len(bbox) == 4:
-                    ok_box = _add_box(page, fitz.Rect(*[float(v) for v in bbox]), f)
-                if ok_box:
-                    n_box += 1
-                if noted:
-                    continue
-                point = _place(used, pno, float(bbox[1]) if ok_box else 40.0, page.rect)
-                if _add_note(page, point, f):
+        ev = [e for e in (f.evidence or [])
+              if e.get("page") and int(e["page"]) not in toc_pages]
+        first_box = None   # (pno, page, bbox_top, bbox_x1, related)；同一要点只挂一个便签
+        for e in ev[:max_evidence]:
+            pno = min(max(int(e["page"]), 1), n_total_pages) - 1
+            page = doc[pno]
+            page_of.setdefault(f.cid, pno + 1)
+            rel = bool(e.get("related")) or (
+                f.anchor_kind == "related" and f.status != ST_FAIL)
+            bbox = e.get("bbox") or []
+            ok_box = False
+            if len(bbox) == 4:
+                ok_box = _add_box(page, fitz.Rect(*[float(v) for v in bbox]), f, related=rel)
+            if ok_box:
+                n_box += 1
+                anchored.add(f.cid)
+                if rel:
+                    related_cids.add(f.cid)
+                if first_box is None:
+                    first_box = (pno, page, float(bbox[1]), float(bbox[2]), rel)
+        if first_box is not None:
+            # 便签贴在它自己那个框的右侧、同高（不遮原文；重叠时就近找空位）
+            pno, page, by, bx1, rel = first_box
+            point = _place(used, pno, by, page.rect, page=page,
+                           words=_page_words(page, words_cache), box_x1=bx1)
+            if _add_note(page, point, f, related=rel):
+                n_note += 1
+            else:
+                n_skip += 1
+        else:
+            # 全文未定位到相关条款：原文没有可贴的框，便签挂到置顶摘要中该条目的右边
+            page_of.setdefault(f.cid, body_index + 1)
+            no_anchor.add(f.cid)
+            pending_unanchor.append(f)
+
+    # ---- 预审批注摘要：生成后整段插到最前面（原件页码整体顺延 shift）
+    shift = 0
+    sec_pages: Dict[str, int] = {}
+    entry_pos: Dict[str, Tuple[int, float]] = {}
+    no_anchor_toc: Dict[str, int] = {}
+    if add_summary:
+        sdoc, sec_pages, entry_pos = _build_summary(ref_rect, list(findings), summary or {},
+                                                   meta, page_of, no_anchor)
+        shift = sdoc.page_count
+        doc.insert_pdf(sdoc, start_at=0)
+        sdoc.close()
+        sum_used: Dict[int, List[tuple]] = {}
+        for f in pending_unanchor:
+            pos = entry_pos.get(f.cid)
+            if pos is not None:
+                ep, ey = pos
+                page = doc[ep]          # 摘要页插在最前，页索引不变
+                point = _place(sum_used, ep, ey, page.rect, page=page,
+                               words=_page_words(page, words_cache), box_x1=0.0)
+                if _add_note(page, point, f, no_anchor=True):
                     n_note += 1
-                    noted = True
+                    no_anchor_toc[f.cid] = ep + 1
                 else:
                     n_skip += 1
-        if not noted:
-            # 缺失/无锚点：挂在第 1 页页边，批注里写明"全文未检出"，不假装有原文
-            page = doc[0]
-            page_of.setdefault(f.cid, 1)
-            if not ev:
-                no_anchor.add(f.cid)
-            point = _place(used, 0, 40.0, page.rect)
-            if _add_note(page, point, f):
+            else:
+                # 未进入摘要清单（如“通过”项被要求批注且无证据）：退到原件正文首页页边
+                fb = body_index + shift
+                page = doc[fb]
+                point = _place(sum_used, -fb, 40.0, page.rect, page=page,
+                               words=_page_words(page, words_cache), box_x1=0.0)
+                if _add_note(page, point, f, no_anchor=True):
+                    n_note += 1
+                else:
+                    n_skip += 1
+    else:
+        # 不生成摘要时退回原件正文首页页边
+        for f in pending_unanchor:
+            page = doc[body_index]
+            point = _place(used, body_index, 40.0, page.rect, page=page,
+                           words=_page_words(page, words_cache), box_x1=0.0)
+            if _add_note(page, point, f, no_anchor=True):
                 n_note += 1
             else:
                 n_skip += 1
 
+    # 目录：必须在摘要插入之后写，页码按批注版实际页码（原件页码 + shift；全文未定位跳摘要条目）
+    toc: List[list] = []
     if add_summary:
-        _summary_pages(doc, list(findings), summary or {}, meta, page_of, no_anchor)
-
-    # 目录：必须在摘要页生成之后写，否则指向不存在的页码会被静默丢弃
-    summary_pg = doc.page_count if add_summary else 1
-    toc: List[list] = [[1, "预审批注摘要", summary_pg]] if add_summary else []
+        toc.append([1, "预审批注摘要", 1])
+        for name, pno in sec_pages.items():
+            toc.append([2, name, pno])
     for cid, pg in sorted(page_of.items(), key=lambda kv: (kv[1], kv[0])):
         title = next((f"[{x.level}] {cid} {x.title}" for x in findings if x.cid == cid), cid)
+        target = pg + shift
         if cid in no_anchor:
-            title = "（全文未检出）" + title
-        toc.append([2, title[:80], pg])
+            title = "（全文未定位）" + title
+            target = no_anchor_toc.get(cid, target)
+        elif cid in related_cids:
+            title = "（相关条款）" + title
+        toc.append([2, title[:80], target])
     if toc:
         try:
             doc.set_toc(toc)
@@ -347,13 +499,22 @@ def annotate_pdf(src: str, findings: Sequence[Finding], out_path: str = "",
         except OSError:
             pass
 
+    review_ids = [f.cid for f in findings if f.status == ST_REVIEW]
+    missing_ids = [f.cid for f in findings if f.status == ST_MISSING]
     return {
         "out_path": out_path,
         "n_box": n_box,
         "n_note": n_note,
         "n_skip": n_skip,
         "n_finding": len(page_of),
-        "pages": sorted(set(page_of.values())),
+        "pages": sorted(set(page_of.values())),        # 原件页码
+        "summary_pages": shift,                        # 置顶摘要页数
+        "body_offset": shift,                          # 原件第 1 页在批注版中的页码 = shift+1
+        "unanchored": sorted(no_anchor),
+        "anchored_review": sum(1 for c in review_ids if c in anchored),
+        "total_review": len(review_ids),
+        "anchored_missing": sum(1 for c in missing_ids if c in anchored),
+        "total_missing": len(missing_ids),
         "size": os.path.getsize(out_path),
     }
 

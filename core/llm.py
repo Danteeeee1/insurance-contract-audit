@@ -102,7 +102,10 @@ class LLMClient:
             "1. 只依据【条款原文】作答，不得引用你记忆中的法条或案例；依据由系统提供，不要自行添加。\n"
             "2. evidence 必须逐字摘自【条款原文】，不得改写、不得拼接不存在的句子；找不到原文时 evidence 为空数组。\n"
             "3. verdict 只能取：不合规 / 需人工确认 / 合规。证据不足或条款未涉及该事项时选 需人工确认。\n"
-            "4. 输出严格 JSON：{\"verdict\":\"\",\"reason\":\"不超过120字\",\"evidence\":[\"...\"],\"suggestion\":\"不超过80字\"}"
+            "4. verdict 为“需人工确认”时，也必须在 evidence 中逐字摘录与该要点最相关的 1–2 句条款原文，"
+            "供系统在原件上标出、供人工核对；只有整份条款完全未涉及该事项时才返回空数组。\n"
+            "5. verdict 为“不合规”或“合规”时，evidence 必须给出支撑该结论的原文句子，否则不得下结论。\n"
+            "6. 输出严格 JSON：{\"verdict\":\"\",\"reason\":\"不超过120字\",\"evidence\":[\"...\"],\"suggestion\":\"不超过80字\"}"
         )
         user = (
             f"【合同名称】{doc_name}\n"
@@ -110,6 +113,52 @@ class LLMClient:
             f"【标准要求】{re.sub(chr(10), ' ', checkpoint.get('requirement', ''))}\n"
             f"【判定任务】{re.sub(chr(10), ' ', ask)}\n"
             f"【依据（仅供理解，不要引用）】\n{basis_txt or '（无）'}\n\n"
+            f"【条款原文】\n{context}\n\n请输出 JSON。"
+        )
+        return self._parse_json(self._chat(system, user))
+
+    def find_anchor(self, checkpoint: dict, context: str, doc_name: str) -> Optional[Dict]:
+        """规则类/语义类要点没有可定位锚点时，让模型在候选条款中挑出最相关的原文。"""
+        system = (
+            "你是保险条款检索助手。给定审查要点与【候选条款原文】，请找出与该要点最相关的 1–3 句原文。\n"
+            "硬性规则：\n"
+            "1. quotes 只能从【候选条款原文】逐字摘录，不得改写、不得总结、不得跨句拼接；\n"
+            "2. 即使条款没有直接约定该事项，也要摘录最可能相关（如释义、除外、申请材料、解除合同）的原文；\n"
+            "3. 完全没有相关表述时 quotes 返回空数组。\n"
+            "输出 JSON：{\"quotes\":[\"...\"]}"
+        )
+        user = (
+            f"【合同名称】{doc_name}\n"
+            f"【审查要点】{checkpoint.get('title')}\n"
+            f"【标准要求】{re.sub(chr(10), ' ', checkpoint.get('requirement', ''))[:300]}\n"
+            f"【候选条款原文】\n{context}\n\n请输出 JSON。"
+        )
+        return self._parse_json(self._chat(system, user))
+
+    def recheck(self, checkpoint: dict, context: str, doc_name: str,
+                missing_desc: str = "", want_value: bool = False) -> Optional[Dict]:
+        """规则引擎未检出时，让模型核对条款是否以其他表述约定了该事项。
+
+        返回 {exists: true/false|null, value: number|null, quote: "逐字原文", reason: "..."}。
+        value 只允许 model 给出纯数字，系统会用正则回验 quote 中确实出现该数字，防止编造。
+        """
+        system = (
+            "你是保险条款核查助手。规则引擎未能在条款中识别到某个审查要点，请你核对【条款原文】：\n"
+            "1. 若条款以另一种表述实际包含了该要求：exists 填 true，并在 quote 中逐字摘录对应原文；\n"
+            "2. 若条款只写了“由投保时约定/以保单载明为准”或表述含糊导致无法确定：exists 填 null，"
+            "quote 逐字摘录该处原文，reason 说明原因；\n"
+            "3. 若条款完全未涉及该事项：exists 填 false，quote 为空字符串；\n"
+            "4. quote 必须逐字摘自【条款原文】，不得改写或拼接；\n"
+            + ("5. 若原文明确给出了所需的具体数值，请在 value 中填纯数字（如 30、90、180），"
+               "没有明确数值时 value 填 null。\n" if want_value else
+               "5. value 固定填 null。\n")
+            + "输出严格 JSON：{\"exists\":true,\"value\":null,\"quote\":\"\",\"reason\":\"不超过80字\"}"
+        )
+        user = (
+            f"【合同名称】{doc_name}\n"
+            f"【审查要点】{checkpoint.get('title')}\n"
+            f"【标准要求】{re.sub(chr(10), ' ', checkpoint.get('requirement', ''))[:300]}\n"
+            f"【规则引擎说明】{missing_desc[:200]}\n"
             f"【条款原文】\n{context}\n\n请输出 JSON。"
         )
         return self._parse_json(self._chat(system, user))

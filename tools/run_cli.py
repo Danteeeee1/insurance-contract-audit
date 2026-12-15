@@ -39,7 +39,7 @@ def main():
     ap.add_argument("--annotate-dir", default="",
                     help="批注版输出目录，默认与 --out 相同")
     ap.add_argument("--no-annot-summary", action="store_true",
-                    help="不在批注版末尾追加摘要页")
+                    help="不在批注版开头插入置顶摘要页")
     ap.add_argument("--annotate-all", action="store_true",
                     help="连“通过”项也批注（默认只批注问题与待确认项）")
     args = ap.parse_args()
@@ -98,7 +98,9 @@ def main():
         annot_path = str(stat["out_path"])
         meta["annotated"] = "是"
         print(f"[批注] {stat['n_box']} 处框选 + {stat['n_note']} 条便签，"
-              f"覆盖 {stat['n_finding']} 个要点 → {annot_path}")
+              f"覆盖 {stat['n_finding']} 个要点，文首摘要 {stat['summary_pages']} 页；"
+              f"需人工确认锚定 {stat['anchored_review']}/{stat['total_review']}，"
+              f"疑似缺失锚定 {stat['anchored_missing']}/{stat['total_missing']} → {annot_path}")
 
     md = report_mod.to_markdown(doc, findings, s, meta)
     mp = os.path.join(args.out, f"预审意见书_{stem}.md")

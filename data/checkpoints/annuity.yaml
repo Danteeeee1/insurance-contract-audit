@@ -1,6 +1,6 @@
 pack: 年金/分红/万能/投资连结保险
-version: 0.1.0
-updated: "2026-12-14"
+version: 0.2.0
+updated: "2026-12-16"
 owner: 合规部
 applies_to: [年金险, 万能险, 投连险]
 
@@ -100,3 +100,77 @@ checkpoints:
     suggestion: 调整为不少于 15 天，并写明犹豫期内解除合同可全额退还（投连险按账户价值退还并说明口径）。
     basis: [HLTH-15, LAW-INS-47]
     applies_to: [年金险, 万能险, 投连险]
+
+  - id: ANN-007
+    title: 年金/生存金的领取方式、领取日与领取期限是否明确
+    level: 高
+    category: 要素完整性
+    method: keyword_present
+    params:
+      keywords: ["生存保险金|生存金", "年金", "领取方式", "领取日", "保险单周年日"]
+      mode: "any"
+    requirement: "保险销售行为管理办法第十三条要求合同要素完整、表述严谨；年金给付条件、金额与领取方式是投保人核心权益。"
+    suggestion: "写明领取起始日、领取方式（年领/月领）、金额或计算方式、领取期限及未按期领取的处理。"
+    basis: ["SALE-13", "LAW-INS-30"]
+    applies_to: ["年金险", "万能险", "投连险"]
+  - id: ANN-008
+    title: 是否出现“保本保息、稳赚不赔”类承诺收益表述
+    level: 高
+    category: 销售误导
+    method: keyword_absent
+    params:
+      phrases: ["保本保息", "稳赚不赔", "保证收益", "零风险", "历史收益率", "承诺收益"]
+    requirement: "保险销售行为管理办法第十七条、人身保险产品信息披露管理办法第四条：不得引用不真实、不准确的信息或对未来收益作出保证性承诺。"
+    suggestion: "删除保本保息、保证收益等承诺性表述，改为“保单利益存在不确定性，以实际结算/分配为准”。"
+    basis: ["SALE-17", "DISC-04"]
+    applies_to: ["年金险", "万能险", "投连险"]
+  - id: ANN-009
+    title: 万能险是否写明结算利率、初始费用、退保及部分领取费用
+    level: 高
+    category: 要素完整性
+    method: keyword_present
+    params:
+      keywords: ["结算利率|最低保证利率", "初始费用", "退保费用", "手续费", "部分领取"]
+      mode: "any"
+    requirement: "万能保险精算规定：万能险应提供最低保证利率，并在条款中明确各项费用扣除与结算利率规则。"
+    suggestion: "逐项列明初始费用、风险保费、保单管理费、退保费用、部分领取手续费的扣除方式及结算利率规则。"
+    basis: ["UNIVERSAL-RATE", "DISC-04"]
+    applies_to: ["万能险", "年金险"]
+  - id: ANN-010
+    title: 现金价值、退保损失与扣除费用是否清晰披露
+    level: 中
+    category: 条款效力
+    method: llm
+    params:
+      ask: "核对条款是否写明现金价值的计算方式、退保时扣除的费用及可能的损失（尤其前几年退保损失）；未写明或用“按公司规定”等模糊表述的，判需人工确认或不合规并引用原文。"
+      retrieve: ["现金价值", "退保", "扣除", "费用", "损失", "解除合同"]
+      max_clauses: 20
+    requirement: "人身保险产品信息披露管理办法第四条、保险法第四十七条：退保现金价值与费用扣除应真实、准确、完整披露。"
+    suggestion: "写明现金价值计算方式与各年度退保费用/损失，不得使用模糊表述或隐藏前期扣除。"
+    basis: ["DISC-04", "LAW-INS-47"]
+    applies_to: ["年金险", "万能险", "投连险"]
+  - id: ANN-011
+    title: 领取起始年龄、给付条件与生存要求是否明确
+    level: 中
+    category: 责任范围
+    method: llm
+    params:
+      ask: "核对年金/养老金开始领取的年龄或时间、给付条件（生存、满期等）、是否保证领取及未领完的处理是否明确一致；表述模糊或前后矛盾的，判需人工确认或不合规并引用原文。"
+      retrieve: ["领取", "年金", "给付", "年龄", "届满", "生存", "保证领取"]
+      max_clauses: 20
+    requirement: "保险法第三十条、保险销售行为管理办法第十三条：给付条件应明确可判断，不得存在歧义。"
+    suggestion: "写明领取起始日/年龄、生存验证要求、保证领取期间及身故后未领年金的处理方式。"
+    basis: ["SALE-13", "LAW-INS-30"]
+    applies_to: ["年金险", "万能险", "投连险"]
+  - id: ANN-012
+    title: 是否明确载明犹豫期及犹豫期内退费规则
+    level: 高
+    category: 期限条款
+    method: keyword_present
+    params:
+      keywords: ["犹豫期", "冷静期"]
+      mode: "any"
+    requirement: "监管要求人身保险产品设置犹豫期并明确投保人在犹豫期内解除合同的权利及退费规则。"
+    suggestion: "写明犹豫期天数（不少于 15 天）、起算方式，以及犹豫期内解除合同全额退还保费（投连险按账户价值）的规则。"
+    basis: ["HLTH-15", "LAW-INS-47", "DISC-04"]
+    applies_to: ["年金险", "万能险", "投连险"]

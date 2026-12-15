@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .loader import Document, Line
 
@@ -16,6 +16,11 @@ RE_CHAPTER = re.compile(rf"^第\s*([{CN_NUM}\d]{{1,4}})\s*[章篇]")
 RE_SECTION = re.compile(rf"^第\s*([{CN_NUM}\d]{{1,4}})\s*[节]")
 RE_ARTICLE = re.compile(rf"^第\s*([{CN_NUM}\d]{{1,4}})\s*条")
 RE_NUM_ARTICLE = re.compile(r"^(\d{1,3})\s*[.、．]\s*(\S.{1,30})$")
+# 平安系条款编号体例：`1.1 保险金额`（同一行）或 `1.1` 单独一个文本块、标题在同行右侧
+RE_NUM_HEAD = re.compile(r"^(\d{1,2}[.．]\d{1,2})[\s　]+(\S.*)$")
+RE_NUM_BARE = re.compile(r"^(\d{1,2}[.．]\d{1,2})$")
+
+_TITLE_BAD = set("。；;，,：:！!？?")
 
 _CN_MAP = {c: i for i, c in enumerate("零一二三四五六七八九", start=0)}
 
@@ -81,24 +86,102 @@ def _line_bold(line: Line) -> Optional[bool]:
     return line.bold
 
 
-def parse_clauses(doc: Document) -> List[Clause]:
+def _as_title(s: str) -> str:
+    """把一段短文本认作条标题；不像标题则返回空串（如整句正文、带句读的句子）。"""
+    t = (s or "").replace("\xa0", " ").replace("　", " ").strip(" 　、.．:：")
+    if not (2 <= len(t) <= 24):
+        return ""
+    if any(ch in _TITLE_BAD for ch in t):
+        return ""
+    if t.endswith(("包括", "如下", "下列", "以下", "约定如下")):
+        return ""
+    if not re.search(r"[\u4e00-\u9fffA-Za-z]", t):
+        return ""
+    return t
+
+
+def _num_heading(text: str):
+    """编号体例的条标题行：返回 ("merged", 编号, 标题) / ("bare", 编号, "") / None。"""
+    t = text.strip()
+    m = RE_NUM_HEAD.match(t)
+    if m:
+        title = _as_title(m.group(2))
+        if title:
+            return "merged", m.group(1), title
+        return None  # 只是以编号开头的正文句子（如 “1.2.3.3 若被保险人……”），不是标题
+    m = RE_NUM_BARE.match(t)
+    if m:
+        return "bare", m.group(1), ""
+    return None
+
+
+def _same_row(a: Line, b: Line) -> bool:
+    if a.page != b.page:
+        return False
+    ha = max(a.bbox[3] - a.bbox[1], 1.0)
+    hb = max(b.bbox[3] - b.bbox[1], 1.0)
+    ca = (a.bbox[1] + a.bbox[3]) / 2.0
+    cb = (b.bbox[1] + b.bbox[3]) / 2.0
+    return abs(ca - cb) <= max(4.0, 0.35 * min(ha, hb))
+
+
+def _append_body(cur: Clause, line: Line, text: str = "") -> None:
+    cur.lines.append(line)
+    t = (text or line.text).strip()
+    cur.text += ("\n" if cur.text else "") + t
+
+
+def _is_title_cont(cur: Clause, line: Line, lines: List[Line], idx: int,
+                   title_x: Optional[float], title_size: Optional[float],
+                   blocked: bool = False) -> bool:
+    """标题列换行折行：短词、无句读、与标题首块同列同字号（如 “基本保险”/“金额”）。
+
+    三个排除条件，防止把下一级小标题/章标题拼进条标题：
+    1. 字号不同（“身故保险金”“我们不保什么”字号更大）；
+    2. 同行左侧还有子编号（“1.2.1”“1.2.1.1身”）——那是子标题不是折行；
+    3. 本条已进入过子编号小标题（blocked）。
+    """
+    if blocked or not cur.title or title_x is None or title_size is None or line.size is None:
+        return False
+    if abs(float(line.size) - float(title_size)) > 0.8:
+        return False
+    t = line.text.strip()
+    if not t or len(t) > 12:
+        return False
+    if re.match(r"^\d", t) or any(c in _TITLE_BAD for c in t) or "、" in t:
+        return False
+    if abs(line.bbox[0] - title_x) > 6:
+        return False
+    if len(cur.title) + len(t) > 24:
+        return False
+    if idx > 0:
+        pv = lines[idx - 1]
+        if _same_row(pv, line) and pv.bbox[0] < line.bbox[0] - 2 and re.match(r"^\d", pv.text.strip()):
+            return False
+    return True
+
+
+def _parse_by_article(lines: List[Line]) -> List[Clause]:
+    """「第X条」体例：支持 '第三条 保险责任'、'第三条\\n保险责任'、标题单独一列块。"""
     clauses: List[Clause] = []
     chapter = ""
     cur: Optional[Clause] = None
-    preamble: List[Line] = []
+    i, n = 0, len(lines)
 
-    for line in doc.lines:
+    while i < n:
+        line = lines[i]
         text = line.text.strip()
-        if not text:
-            continue
+
         m_ch = RE_CHAPTER.match(text)
         if m_ch and len(text) <= 40:
             chapter = text
             if cur is not None:
                 clauses.append(cur)
                 cur = None
+            i += 1
             continue
         if RE_SECTION.match(text) and len(text) <= 40:
+            i += 1
             continue
 
         m_art = RE_ARTICLE.match(text)
@@ -106,13 +189,22 @@ def parse_clauses(doc: Document) -> List[Clause]:
             if cur is not None:
                 clauses.append(cur)
             no_int = cn2int(m_art.group(1)) or 0
-            rest = text[m_art.end():].strip(" 　、.．:：")
-            title = ""
-            body = rest
+            rest = text[m_art.end():].replace("\xa0", " ").strip(" 　、.．:：")
+            title, body = "", ""
             if rest:
-                mt = re.match(r"^([^\s，。；：]{2,20})\s*[　 ]\s*(.*)$", rest)
-                if mt and len(mt.group(2)) > 0:
-                    title, body = mt.group(1), mt.group(2)
+                mt = re.match(r"^([^\s，。；：]{2,20})[ 　]+(.+)$", rest)
+                if mt and _as_title(mt.group(1)):
+                    title, body = _as_title(mt.group(1)), mt.group(2).strip()
+                elif _as_title(rest):
+                    title = _as_title(rest)
+                else:
+                    body = rest
+            elif i + 1 < n and lines[i + 1].page == line.page:
+                # 条号单独一行、条标题在下一行（众安体例：“第一条” / “合同构成” / 正文）
+                cand = _as_title(lines[i + 1].text.strip())
+                if cand:
+                    title = cand
+                    i += 1
             cur = Clause(
                 no=m_art.group(0).replace(" ", ""),
                 no_int=no_int,
@@ -122,21 +214,128 @@ def parse_clauses(doc: Document) -> List[Clause]:
                 text=body,
                 lines=[line],
             )
+            i += 1
             continue
 
-        # 兜底：数字编号条款（1. 2. 3. 体例）
-        m_num = RE_NUM_ARTICLE.match(text)
-        if m_num and not clauses and cur is None:
-            pass
-
-        if cur is None:
-            preamble.append(line)
-        else:
-            cur.lines.append(line)
-            cur.text += ("\n" if cur.text else "") + text
+        if cur is not None:
+            _append_body(cur, line)
+        i += 1
 
     if cur is not None:
         clauses.append(cur)
+    return clauses
+
+
+def _parse_by_numbering(lines: List[Line]) -> List[Clause]:
+    """「1.1 / 2.3」编号体例（平安系常见）：标题与编号可能同行，也可能拆成同排多个文本块。"""
+    clauses: List[Clause] = []
+    chapter = ""
+    cur: Optional[Clause] = None
+    title_x: Optional[float] = None
+    title_size: Optional[float] = None
+    sub_seen = False
+    i, n = 0, len(lines)
+
+    while i < n:
+        line = lines[i]
+        text = line.text.strip()
+
+        m_ch = RE_CHAPTER.match(text)
+        if m_ch and len(text) <= 40:
+            chapter = text
+            if cur is not None:
+                clauses.append(cur)
+                cur = None
+                title_x = None
+                title_size = None
+                sub_seen = False
+            i += 1
+            continue
+        if RE_SECTION.match(text) and len(text) <= 40:
+            i += 1
+            continue
+
+        head = _num_heading(text)
+        if head is not None:
+            if cur is not None:
+                clauses.append(cur)
+            kind, no, title = head
+            row: List[Line] = []
+            merged_tail: Optional[Tuple[Line, str]] = None
+            j = i + 1
+            title_x = None
+            title_size = None
+            sub_seen = False
+            if kind == "bare":
+                # 编号单独成块：同一行右侧的文本块依次是标题、正文起始句
+                while j < n and _same_row(lines[j], line) and lines[j].bbox[0] >= line.bbox[2] - 2:
+                    row.append(lines[j])
+                    j += 1
+                row.sort(key=lambda l: l.bbox[0])
+                if row:
+                    raw = row[0].text.strip()
+                    parts = re.split(r"[ 　]{2,}", raw, maxsplit=1)
+                    if len(parts) == 2 and _as_title(parts[0]) and len(parts[1].strip()) >= 4:
+                        # “合同构成　　　本保险条款、……”：标题与正文挤在同一文本块里
+                        title = _as_title(parts[0])
+                        title_x = float(row[0].bbox[0])
+                        title_size = row[0].size
+                        merged_tail = (row[0], parts[1].strip())
+                        row = row[1:]
+                    else:
+                        cand = _as_title(raw)
+                        if cand:
+                            title = cand
+                            title_x = float(row[0].bbox[0])
+                            title_size = row[0].size
+                            row = row[1:]
+            cur = Clause(
+                no=no,
+                no_int=int(no.split(".")[0]),
+                chapter=chapter,
+                title=title,
+                page=line.page,
+                text="",
+                lines=[line],
+            )
+            if merged_tail is not None:
+                _append_body(cur, merged_tail[0], merged_tail[1])
+            for bl in row:
+                _append_body(cur, bl)
+            i = j
+            continue
+
+        if cur is not None:
+            if (title_x is not None and abs(line.bbox[0] - title_x) <= 6
+                    and re.match(r"^\d{1,2}(?:[.．]\d{1,2}){1,3}", text)):
+                sub_seen = True  # 已进入子编号小标题
+            if _is_title_cont(cur, line, lines, i, title_x, title_size, sub_seen):
+                cur.title += text
+                cur.lines.append(line)
+            else:
+                _append_body(cur, line)
+        i += 1
+
+    if cur is not None:
+        clauses.append(cur)
+    return clauses
+
+
+def parse_clauses(doc: Document) -> List[Clause]:
+    # 只吃正文行：目录页/目录条目里的“第一条 合同构成 …… 2”是索引，不是条款
+    lines = [l for l in doc.body_lines if (l.text or "").strip()]
+    if not lines:
+        return []
+
+    art_heads = sum(1 for l in lines if RE_ARTICLE.match(l.text.strip()) and len(l.text.strip()) <= 40)
+    num_heads = sum(1 for l in lines if _num_heading(l.text.strip()) is not None)
+
+    if art_heads:
+        clauses = _parse_by_article(lines)
+    elif num_heads >= 2:
+        clauses = _parse_by_numbering(lines)
+    else:
+        clauses = []
 
     for c in clauses:
         bolds = [l.bold for l in c.lines if l.bold is not None]
@@ -144,10 +343,10 @@ def parse_clauses(doc: Document) -> List[Clause]:
             c.bold_ratio = sum(1 for b in bolds if b) / len(bolds)
         c.text = c.text.strip()
 
-    # 完全没有"第X条"体例时，退化为按页切块，保证仍可审查
+    # 既没有"第X条"也没有编号体例时，退化为按页切块（同样不含目录页），保证仍可审查
     if not clauses:
         for pno in range(1, doc.page_count + 1):
-            plines = doc.lines_of_page(pno)
+            plines = doc.body_lines_of_page(pno)
             if not plines:
                 continue
             clauses.append(

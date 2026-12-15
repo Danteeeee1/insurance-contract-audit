@@ -148,7 +148,7 @@ with st.sidebar:
     st.markdown("### 批注版 PDF")
     annotate_on = st.checkbox("输出批注版（原件不动，另存副本）", value=True,
                               help="在原件副本上逐条框选命中条款 + 页边便签（含结论/依据/修改建议），"
-                                   "末尾附摘要页；可用阅读器「注释」面板逐条采纳或删除。")
+                                   "文首置顶「预审批注摘要」页；可用阅读器「注释」面板逐条采纳或删除。")
     annotate_all = st.checkbox("连「通过」项也批注", value=False, disabled=not annotate_on,
                                help="默认只批注不合规、疑似缺失、需人工确认三类，避免整页都是框。")
 
@@ -330,9 +330,11 @@ with tab_run:
             st_annot = an["stat"]
             st.caption(
                 f"批注版：{st_annot['n_box']} 处框选 + {st_annot['n_note']} 条页边便签，"
-                f"覆盖 {st_annot['n_finding']} 个要点；末页附摘要，侧栏可跳转。"
-                f"原件未作任何修改。"
-                f"（{st_annot['size'] / 1024:.0f} KB）"
+                f"覆盖 {st_annot['n_finding']} 个要点；文首置顶摘要 {st_annot['summary_pages']} 页"
+                f"（侧栏可跳转，原件页码已同步标注为 P原页），"
+                f"需人工确认已锚定原文 {st_annot['anchored_review']}/{st_annot['total_review']} 项，"
+                f"疑似缺失已锚定 {st_annot['anchored_missing']}/{st_annot['total_missing']} 项；"
+                f"原件未作任何修改。（{st_annot['size'] / 1024:.0f} KB）"
             )
 
         show = st.radio("显示范围", ["问题项（不合规/疑似缺失）", "全部要点", "仅需人工确认"],
@@ -547,8 +549,8 @@ with tab_about:
 │  ├─ llm.py               # DeepSeek 语义判定 / 话术比对
 │  └─ report.py            # 意见书与台账导出
 ├─ data/
-│  ├─ regulations.yaml     # 法规依据库（36 条）
-│  ├─ checkpoints/*.yaml   # 分险种审查要点包（51 条）
+│  ├─ regulations.yaml     # 法规依据库（65 条）
+│  ├─ checkpoints/*.yaml   # 分险种审查要点包（8 包共 110 条）
 │  └─ samples/             # 内置样例（文本版/扫描版/合规版）
 └─ docs/法规依据索引.md      # 可交付的法规出处清单""",
         language="text",

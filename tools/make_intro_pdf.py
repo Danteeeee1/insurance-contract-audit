@@ -22,8 +22,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-VERSION = "v0.1"
-DATE = "2026-12-14"
+VERSION = "v0.2"
+DATE = "2026-12-16"
 
 FONT_R = "C:/Windows/Fonts/msyh.ttc"
 FONT_B = "C:/Windows/Fonts/msyhbd.ttc"
