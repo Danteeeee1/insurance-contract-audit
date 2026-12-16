@@ -1,4 +1,11 @@
-"""要点包 / 法规库装载。"""
+"""要点包 / 法规库装载（兼容 schema v1 与 v2）。
+
+schema v2（2026-12 起用于银行合同要点包）：
+  包级：pack_id / pack_name / pack_type(通用|业务) / version / status / effective / owner /
+        updated / changelog / domain / applies_to
+  要点级：在原字段外增加 scope / source(人工|提炼) / reviewed_by
+旧版（保险）要点包没有 v2 字段，装载时按文件名补默认值，行为与之前完全一致。
+"""
 from __future__ import annotations
 
 import os
@@ -12,6 +19,7 @@ REG_PATH = os.path.join(DATA_DIR, "regulations.yaml")
 PACK_DIR = os.path.join(DATA_DIR, "checkpoints")
 
 PACK_LABELS = {
+    # 保险（schema v1）
     "common.yaml": "通用条款合规",
     "critical_illness.yaml": "重大疾病保险",
     "medical.yaml": "医疗保险",
@@ -20,7 +28,19 @@ PACK_LABELS = {
     "annuity.yaml": "年金/分红/万能/投连",
     "auto.yaml": "机动车辆保险",
     "property_liability.yaml": "财产险/责任险",
+    # 银行（schema v2）
+    "bank_general.yaml": "银行合同通用条款",
+    "bank_loan.yaml": "银行借款合同",
+    "bank_guarantee.yaml": "银行担保合同",
+    "bank_creditcard.yaml": "银行信用卡合同",
 }
+
+VALID_METHODS = {
+    "numeric", "keyword_present", "keyword_absent", "highlight",
+    "pair_conflict", "llm",
+}
+VALID_LEVELS = {"红线", "高", "中", "提示"}
+VALID_PACK_TYPES = {"通用", "业务"}
 
 
 @dataclass
@@ -86,6 +106,35 @@ def load_regulations(path: str = REG_PATH) -> Dict[str, Regulation]:
     return regs
 
 
+def _meta(fn: str, data: dict) -> dict:
+    """读取要点包头；旧包缺字段时按文件名给默认值（不改变旧包含义）。"""
+    stem = os.path.splitext(fn)[0]
+    pack_name = data.get("pack_name") or data.get("pack") or PACK_LABELS.get(fn, fn)
+    if "pack_type" in data:
+        pack_type = data.get("pack_type") or "业务"
+    else:
+        pack_type = "通用" if stem in ("common", "bank_general") else "业务"
+    return {
+        "file": fn,
+        "pack_id": data.get("pack_id") or stem,
+        "pack": pack_name,
+        "pack_name": pack_name,
+        "label": PACK_LABELS.get(fn, pack_name),
+        "domain": data.get("domain") or ("银行" if stem.startswith("bank_") else "保险"),
+        "pack_type": pack_type,
+        "version": str(data.get("version", "")),
+        "status": data.get("status") or "正式",
+        "effective": str(data.get("effective", "")),
+        "owner": data.get("owner", ""),
+        "updated": str(data.get("updated", "")),
+        "changelog": data.get("changelog") or [],
+        "schema": "v2" if "pack_id" in data else "v1",
+        "count": len(data.get("checkpoints") or []),
+        "applies_to": data.get("applies_to") or [],
+        "path": os.path.join(PACK_DIR, fn),
+    }
+
+
 def list_packs() -> List[dict]:
     out = []
     for fn in sorted(os.listdir(PACK_DIR)):
@@ -93,18 +142,7 @@ def list_packs() -> List[dict]:
             continue
         with open(os.path.join(PACK_DIR, fn), "r", encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
-        cps = data.get("checkpoints") or []
-        out.append(
-            {
-                "file": fn,
-                "pack": data.get("pack") or PACK_LABELS.get(fn, fn),
-                "label": PACK_LABELS.get(fn, data.get("pack", fn)),
-                "version": data.get("version", ""),
-                "count": len(cps),
-                "applies_to": data.get("applies_to") or [],
-                "path": os.path.join(PACK_DIR, fn),
-            }
-        )
+        out.append(_meta(fn, data))
     return out
 
 
@@ -116,11 +154,15 @@ def load_checkpoints(files: List[str], regs: Dict[str, Regulation]) -> List[dict
             path = os.path.join(PACK_DIR, os.path.basename(path))
         with open(path, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
-        pack_name = data.get("pack", os.path.basename(path))
+        meta = _meta(os.path.basename(path), data)
         for cp in data.get("checkpoints") or []:
             cp = dict(cp)
-            cp["_pack"] = pack_name
-            cp["_file"] = os.path.basename(path)
+            cp["_pack"] = meta["pack_name"]
+            cp["_pack_id"] = meta["pack_id"]
+            cp["_pack_type"] = meta["pack_type"]
+            cp["_pack_status"] = meta["status"]
+            cp["_domain"] = meta["domain"]
+            cp["_file"] = meta["file"]
             resolved, broken = [], []
             for rid in cp.get("basis") or []:
                 if rid in regs:
@@ -131,3 +173,53 @@ def load_checkpoints(files: List[str], regs: Dict[str, Regulation]) -> List[dict
             cp["_basis_broken"] = broken
             out.append(cp)
     return out
+
+
+def validate_packs(regs: Dict[str, Regulation] = None) -> List[str]:
+    """校验全部要点包：id 唯一、basis 不断链、method/level 合法、v2 包字段齐备。
+    返回问题列表（空列表 = 全部通过）。"""
+    regs = regs if regs is not None else load_regulations()
+    problems: List[str] = []
+    seen_ids: Dict[str, str] = {}
+    for p in list_packs():
+        with open(p["path"], "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        fn = p["file"]
+        cps = data.get("checkpoints") or []
+        if p["schema"] == "v2":
+            for k in ("pack_id", "pack_name", "pack_type", "version", "status", "effective", "owner", "changelog"):
+                if not data.get(k):
+                    problems.append(f"{fn}: 缺少包级字段 {k}")
+            if data.get("pack_type") not in VALID_PACK_TYPES:
+                problems.append(f"{fn}: pack_type 非法（{data.get('pack_type')}）")
+        for cp in cps:
+            cid = cp.get("id", "")
+            if not cid:
+                problems.append(f"{fn}: 存在无 id 的要点")
+                continue
+            if cid in seen_ids:
+                problems.append(f"{cid}: 要点 id 重复（{seen_ids[cid]} 与 {fn}）")
+            seen_ids[cid] = fn
+            if cp.get("method") not in VALID_METHODS:
+                problems.append(f"{cid}: method 非法（{cp.get('method')}）")
+            if cp.get("level") not in VALID_LEVELS:
+                problems.append(f"{cid}: level 非法（{cp.get('level')}）")
+            if not cp.get("basis"):
+                problems.append(f"{cid}: 未绑定依据")
+            for rid in cp.get("basis") or []:
+                if rid not in regs:
+                    problems.append(f"{cid}: basis 断链 {rid}")
+            for k in ("title", "category", "requirement", "suggestion"):
+                if not cp.get(k):
+                    problems.append(f"{cid}: 缺少字段 {k}")
+            if p["schema"] == "v2":
+                for k in ("scope", "source", "reviewed_by"):
+                    if not cp.get(k):
+                        problems.append(f"{cid}: v2 要点缺少字段 {k}")
+            # 方法参数最低要求
+            m, params = cp.get("method"), cp.get("params") or {}
+            if m == "keyword_absent" and not params.get("phrases"):
+                problems.append(f"{cid}: keyword_absent 缺少 phrases")
+            if m == "keyword_present" and not params.get("keywords"):
+                problems.append(f"{cid}: keyword_present 缺少 keywords")
+    return problems

@@ -412,7 +412,7 @@ def build(path: str):
     doc.y += 4
     doc.stats([
         (str(d["n_reg"]), "条 法规依据"),
-        (str(d["n_pack"]), "个 险种要点包"),
+        (str(d["n_pack"]), "个 要点包"),
         (str(d["n_cp"]), "条 审查要点"),
         (str(len(set(d["method"]))), "种 判定方法"),
     ])

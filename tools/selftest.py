@@ -218,6 +218,34 @@ if all(os.path.exists(x) for x in (p10, p08, p01)):
     check(cl01 and cl01[0].label == "1.1 保险金额" and cl01[0].page == 2,
           f"同排多文本块切出「1.1 保险金额」（实际 {cl01[0].label if cl01 else '无'}）")
 
+print("[用例 6] 银行要点包 schema v2 与依据链路校验")
+from collections import Counter
+
+from core.registry import validate_packs
+
+bank_files = ("bank_general.yaml", "bank_loan.yaml", "bank_guarantee.yaml", "bank_creditcard.yaml")
+for bf in bank_files:
+    check(bf in packs, f"已装载银行要点包 {bf}")
+bank_cps = load_checkpoints([packs[f] for f in bank_files], regs)
+cnt = Counter(cid.split("-")[0] for cid in (c["id"] for c in bank_cps))
+check(cnt.get("BGEN") == 30, f"通用包 30 条（实际 {cnt.get('BGEN')}）")
+check(cnt.get("BLOAN") == 20 and cnt.get("BGUA") == 20 and cnt.get("BCC") == 20,
+      f"借款/担保/信用卡各 20 条（实际 {cnt.get('BLOAN')}/{cnt.get('BGUA')}/{cnt.get('BCC')}）")
+check(len(bank_cps) == 90, f"银行要点合计 90 条（实际 {len(bank_cps)}）")
+all_problems = validate_packs(regs)
+check(not all_problems, f"全部 12 个要点包校验通过（id 唯一 / basis 无断链 / method 合法），问题 {len(all_problems)} 个")
+if all_problems:
+    for p in all_problems[:5]:
+        print("    -", p)
+bank_regs = [r for r in regs.values() if set(r.applies_to) & {"银行通用", "借款合同", "担保合同", "信用卡", "银团贷款", "固定资产贷款", "流动资金贷款"}]
+check(all(r.verified for r in bank_regs) and len(bank_regs) >= 50,
+      f"银行法规 {len(bank_regs)} 条均已核对原文且带 url（缺 url {sum(1 for r in bank_regs if not r.url)} 条）")
+pmeta = {p["file"]: p for p in list_packs()}
+check(all(pmeta[f]["schema"] == "v2" and pmeta[f]["pack_type"] for f in bank_files),
+      "银行包按 schema v2 装载（pack_id/pack_type/status 可读）")
+check(pmeta["common.yaml"]["schema"] == "v1" and pmeta["common.yaml"]["domain"] == "保险",
+      "旧保险包保持 v1 兼容（默认领域=保险）")
+
 print()
 if fails:
     print(f"自测失败 {len(fails)} 项：")

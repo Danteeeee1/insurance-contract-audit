@@ -18,6 +18,7 @@ TYPE_ORDER = [
     "通用", "重疾险", "医疗险", "意外险", "寿险", "年金险", "分红险", "万能险",
     "投连险", "护理险", "失能险", "长期险", "财产险", "责任险", "车险",
     "互联网渠道", "销售环节", "人身险",
+    "银行通用", "借款合同", "担保合同", "流动资金贷款", "固定资产贷款", "银团贷款", "信用卡",
 ]
 TYPE_NOTE = {
     "通用": "所有险种都要对照的基础规则（条款效力、要素完整性、提示义务）",
@@ -38,6 +39,13 @@ TYPE_NOTE = {
     "互联网渠道": "线上销售页面的信息披露",
     "销售环节": "销售宣传、话术、双录等过程性要求（口径核查用）",
     "人身险": "人寿保险、年金保险、健康保险、意外伤害保险的统称",
+    "银行通用": "银行格式合同通用的条款效力、消保、个人信息保护规则（所有银行合同适用）",
+    "借款合同": "流动资金贷款、固定资产贷款等借款合同",
+    "担保合同": "保证、抵押、质押、最高额担保及独立保函",
+    "流动资金贷款": "流动资金贷款（2024 年办法）",
+    "固定资产贷款": "固定资产贷款（2024 年办法）",
+    "银团贷款": "银团贷款（2024 年办法）",
+    "信用卡": "信用卡领用合同、章程及分期业务合同",
 }
 
 
@@ -47,7 +55,7 @@ def main():
     all_cps = load_checkpoints([p["path"] for p in packs], regs)
 
     L = []
-    L.append("# 保险条款审查：分险种法规依据索引")
+    L.append("# 合同条款审查：分业务法规依据索引")
     L.append("")
     L.append(f"版本 v0.1.0 ｜ 生成时间：{__import__('datetime').date.today()} ｜ 依据条目 {len(regs)} 条 ｜ 审查要点 {len(all_cps)} 条")
     L.append("")
@@ -59,13 +67,14 @@ def main():
     L.append("")
     L.append("1. **法律**：《保险法》《民法典》——定条款效力，是无效条款、提示说明义务的最终判断标准。")
     L.append("2. **部门规章与规范性文件**：《健康保险管理办法》《保险销售行为管理办法》《人身保险产品信息披露管理办法》等——定具体数值红线与销售行为边界。")
-    L.append("3. **司法解释与行业规范**：最高法保险法司法解释（二）等——定“提示是否充分”“说明是否到位”的裁判尺度；重疾定义、伤残评定等以行业规范为准。")
+    L.append("3. **司法解释与行业规范**：最高法保险法司法解释（二）、民法典担保制度解释、独立保函规定等——定“提示是否充分”“担保是否有效”的裁判尺度；重疾定义、伤残评定等以行业规范为准。")
+    L.append("4. **银行侧规则**：《商业银行法》《流动资金贷款管理办法》《固定资产贷款管理办法》《银团贷款业务管理办法》《商业银行信用卡业务监督管理办法》《关于进一步促进信用卡业务规范健康发展的通知》《银行保险机构消费者权益保护管理办法》《个人信息保护法》——定贷款、担保、信用卡合同的红线与要素。")
     L.append("")
     L.append("**核验状态**：`已核对原文` 表示条号与条文已与官网公布文本逐字核对；`条号待法务复核` 表示条文要求已按监管口径整理，但条号需在正式对外前核对发文原文。")
     L.append("")
     L.append("---")
     L.append("")
-    L.append("## 二、分险种依据索引")
+    L.append("## 二、分业务依据索引")
     L.append("")
 
     types = [t for t in TYPE_ORDER if any(t in (r.applies_to or []) for r in regs.values())]
@@ -141,7 +150,7 @@ def main():
     L.append("")
     L.append("## 五、审查要点 → 依据 映射表")
     L.append("")
-    L.append("| 要点编号 | 风险 | 险种 | 审查要点 | 依据 |")
+    L.append("| 要点编号 | 风险 | 适用 | 审查要点 | 依据 |")
     L.append("| --- | --- | --- | --- | --- |")
     for c in sorted(all_cps, key=lambda x: x["id"]):
         L.append(
@@ -155,6 +164,58 @@ def main():
     with open(p, "w", encoding="utf-8") as f:
         f.write("\n".join(L))
     print("已生成", p, len("\n".join(L)), "字符")
+
+    # ---------------- 要点包清单（schema v2） ----------------
+    M = []
+    M.append("# 审查要点包清单（schema v2）")
+    M.append("")
+    M.append(f"生成时间：{__import__('datetime').date.today()} ｜ 要点包 {len(packs)} 个 ｜ 审查要点 {len(all_cps)} 条 "
+             f"（保险 {sum(p['count'] for p in packs if p['domain'] == '保险')} 条 / 银行 {sum(p['count'] for p in packs if p['domain'] == '银行')} 条）")
+    M.append("")
+    M.append("> 本清单由 `data/checkpoints/*.yaml` 自动生成，与系统内要点包同源；运行 `python tools/validate_packs.py` 可校验 id 唯一、basis 无断链、method/level 合法。")
+    M.append("")
+    M.append("## 一、要点包总览")
+    M.append("")
+    M.append("| pack_id | 名称 | 领域 | 类型 | 版本 | 状态 | 生效 | 要点数 | 适用范围 | schema |")
+    M.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    for p in packs:
+        M.append(f"| {p['pack_id']} | {p['label']} | {p['domain']} | {p['pack_type']} | {p['version']} | {p['status']} | "
+                 f"{p['effective'] or '—'} | {p['count']} | {'、'.join(p['applies_to']) or '—'} | {p['schema']} |")
+    M.append("")
+    M.append("## 二、字段规范")
+    M.append("")
+    M.append("- 包级字段：`pack_id / pack_name / pack_type(通用|业务) / version / status / effective / owner / updated / changelog / domain / applies_to`。")
+    M.append("- 要点字段：`id / title / level(红线|高|中|提示) / category / method / params / basis[] / requirement / suggestion / applies_to / scope / source(人工|提炼) / reviewed_by`。")
+    M.append("- 方法：`numeric`（数值比较）、`keyword_present`（必要内容存在）、`keyword_absent`（违规表述缺失）、`highlight`（显著标识检测）、`pair_conflict`（互斥表述）、`llm`（语义判定）。")
+    M.append("- 校验规则：要点 id 全局唯一；basis 必须命中 `data/regulations.yaml` 中已登记 id；`keyword_present` 须有 keywords，`keyword_absent` 须有 phrases；v2 包须具备包级与要点级新增字段。")
+    M.append("- 旧版（保险）8 个包保持 schema v1 原样，装载时自动补默认值（domain=保险，pack_type：通用包为通用、其余为业务，status=正式）。")
+    M.append("")
+    M.append("## 三、分业务要点索引")
+    M.append("")
+    for p in packs:
+        M.append(f"### {p['label']}（{p['file']}，{p['count']} 条）")
+        M.append("")
+        M.append(f"版本 {p['version']} ｜ 状态 {p['status']} ｜ 类型 {p['pack_type']} ｜ 适用 {'、'.join(p['applies_to']) or '—'}")
+        M.append("")
+        M.append("| 编号 | 等级 | 类别 | 方法 | scope | 审查要点 | 依据 |")
+        M.append("| --- | --- | --- | --- | --- | --- | --- |")
+        for c in sorted([x for x in all_cps if x["_file"] == p["file"]], key=lambda x: x["id"]):
+            M.append(f"| {c['id']} | {c['level']} | {c.get('category', '')} | {c['method']} | {c.get('scope', '')} | {c['title']} | "
+                     f"{'；'.join(b['citation'] for b in c['_basis'])} |")
+        M.append("")
+    ch = [(p["file"], c) for p in packs for c in (p.get("changelog") or [])]
+    if ch:
+        M.append("## 四、变更记录")
+        M.append("")
+        M.append("| 要点包 | 版本 | 日期 | 变更 |")
+        M.append("| --- | --- | --- | --- |")
+        for fn, c in ch:
+            M.append(f"| {fn} | {c.get('version', '')} | {c.get('date', '')} | {c.get('change', '')} |")
+        M.append("")
+    p2 = os.path.join(OUT_DIR, "要点包清单.md")
+    with open(p2, "w", encoding="utf-8") as f:
+        f.write("\n".join(M))
+    print("已生成", p2, len("\n".join(M)), "字符")
 
 
 if __name__ == "__main__":

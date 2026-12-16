@@ -134,7 +134,7 @@ with st.sidebar:
         options=list(pack_map.keys()),
         default=default_files,
         format_func=lambda x: pack_map[x],
-        help="通用包建议始终勾选；再按被审合同险种勾选对应业务包。",
+        help="保险合同：通用条款合规 + 对应险种包；银行合同：银行合同通用条款 + 借款/担保/信用卡业务包。",
     )
 
     st.markdown("---")
@@ -423,8 +423,9 @@ with tab_pack:
     st.caption("要点包是审查能力的载体：每条要点包含标准要求、审查方法、修改建议、依据与风险等级。")
     pack_rows = []
     for p in packs:
-        pack_rows.append({"要点包": p["label"], "文件": p["file"], "版本": p["version"],
-                          "要点数": p["count"], "适用": "、".join(p["applies_to"]) or "通用"})
+        pack_rows.append({"要点包": p["label"], "领域": p["domain"], "类型": p["pack_type"],
+                          "版本": p["version"], "状态": p["status"], "要点数": p["count"],
+                          "适用": "、".join(p["applies_to"]) or "通用"})
     st.dataframe(pd.DataFrame(pack_rows), use_container_width=True, hide_index=True)
 
     sel = st.selectbox("查看要点明细", [p["file"] for p in packs],
@@ -549,8 +550,8 @@ with tab_about:
 │  ├─ llm.py               # DeepSeek 语义判定 / 话术比对
 │  └─ report.py            # 意见书与台账导出
 ├─ data/
-│  ├─ regulations.yaml     # 法规依据库（65 条）
-│  ├─ checkpoints/*.yaml   # 分险种审查要点包（8 包共 110 条）
+│  ├─ regulations.yaml     # 法规依据库（131 条：保险 65 + 银行 66）
+│  ├─ checkpoints/*.yaml   # 审查要点包（12 包共 200 条：保险 8 包 110 + 银行 4 包 90）
 │  └─ samples/             # 内置样例（文本版/扫描版/合规版）
 └─ docs/法规依据索引.md      # 可交付的法规出处清单""",
         language="text",
