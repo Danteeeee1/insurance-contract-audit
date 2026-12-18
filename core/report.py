@@ -9,11 +9,42 @@ from typing import Dict, List
 from .engine import Finding
 
 
+def evidence_loc(e: dict) -> str:
+    """证据定位说明：PDF=第N页；DOCX=段落 P（表格内段落附 tbl:表序:行:列）；再拼条款标签。"""
+    if e.get("page"):
+        base = f"第{e['page']}页"
+    elif e.get("para_idx") is not None:
+        base = f"段落 {e['para_idx']}"
+        if e.get("block"):
+            base += f"（{e['block']}）"
+    else:
+        base = ""
+    if e.get("clause"):
+        base = f"{base}·{e['clause']}" if base else str(e["clause"])
+    return base
+
+
+def doc_type_label(doc) -> str:
+    """文件形态说明（PDF / 扫描件 / 图片 / DOCX）。"""
+    kind = getattr(doc, "kind", "text")
+    if kind == "docx":
+        return (f"Word 文档（DOCX），段落 {getattr(doc, 'para_count', 0)} 个、"
+                f"表格内段落 {getattr(doc, 'table_cells', 0)} 个")
+    if kind == "image":
+        return "图片（本地 OCR）"
+    if doc.used_ocr:
+        return f"扫描件（本地 OCR），识别页数 {doc.ocr_pages}"
+    return "电子文本 PDF"
+
+
 def to_rows(findings: List[Finding]) -> List[dict]:
     rows = []
     for f in findings:
         pages = "、".join(
             str(e["page"]) for e in f.evidence if e.get("page")
+        )
+        paras = "、".join(
+            dict.fromkeys(str(e["para_idx"]) for e in f.evidence if e.get("para_idx") is not None)
         )
         clause = next((e["clause"] for e in f.evidence if e.get("clause")), "")
         rows.append(
@@ -25,6 +56,7 @@ def to_rows(findings: List[Finding]) -> List[dict]:
                 "问题说明": f.detail,
                 "条款位置": clause,
                 "页码": pages,
+                "段落": paras,
                 "标准要求": f.requirement,
                 "修改建议": f.suggestion,
                 "依据": "；".join(b["citation"] for b in f.basis),
@@ -36,8 +68,11 @@ def to_rows(findings: List[Finding]) -> List[dict]:
     return rows
 
 
-def to_csv_bytes(findings: List[Finding]) -> bytes:
+def to_csv_bytes(findings: List[Finding], meta: Dict[str, str] = None) -> bytes:
     rows = to_rows(findings)
+    if meta and meta.get("contract_type"):
+        for row in rows:
+            row["合同类型"] = meta["contract_type"]
     buf = io.StringIO()
     buf.write("\ufeff")  # Excel 友好
     if rows:
@@ -50,12 +85,19 @@ def to_csv_bytes(findings: List[Finding]) -> bytes:
 def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dict[str, str]) -> str:
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     L = []
-    L.append(f"# 保险合同条款预审意见书")
+    L.append(f"# 合同条款预审意见书")
     L.append("")
     L.append(f"- 合同文件：{doc.filename}")
-    L.append(f"- 文件类型：{'扫描件（本地 OCR）' if doc.used_ocr else '电子文本 PDF'}"
-             f"{'，识别页数 ' + str(doc.ocr_pages) if doc.used_ocr else ''}")
-    L.append(f"- 页数：{doc.page_count}")
+    L.append(f"- 文件类型：{doc_type_label(doc)}")
+    if getattr(doc, "kind", "") == "docx":
+        L.append("- 页数：—（Word 文档无固定页码，原文锚点按段落号与字符区间定位）")
+    else:
+        L.append(f"- 页数：{doc.page_count}")
+    if meta.get("contract_type"):
+        L.append(
+            f"- 合同类型：{meta.get('contract_type', '')} ｜ 识别置信度：{meta.get('confidence', '—')}"
+            f" ｜ 识别方式：{meta.get('route_source', '—')}"
+        )
     L.append(f"- 适用要点包：{meta.get('packs', '')}（版本 {meta.get('version', '')}）")
     L.append(f"- 审查时间：{now}")
     L.append(
@@ -92,7 +134,7 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
         if f.evidence:
             L.append(f"- **原文锚点**：")
             for e in f.evidence[:3]:
-                loc = f"第{e['page']}页" + (f"·{e['clause']}" if e.get("clause") else "")
+                loc = evidence_loc(e)
                 L.append(f"  - {loc}：「{e['text'][:200]}」")
         if f.basis:
             L.append(f"- **依据**：")
@@ -125,7 +167,7 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
 
     na = [f for f in findings if f.status == "不适用"]
     if na:
-        L.append("## 四、不适用项")
+        L.append("## 五、不适用项")
         L.append("")
         L.append("| 编号 | 要点 | 原因 |")
         L.append("| --- | --- | --- |")
@@ -133,7 +175,7 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
             L.append(f"| {f.cid} | {f.title} | {f.detail[:80]} |")
         L.append("")
 
-    L.append("## 五、说明")
+    L.append("## 六、说明")
     L.append("")
     L.append("- 风险等级含义：**红线**=可能导致条款无效或监管处罚，必须整改；**高**=大概率被认定不利于消费者，建议整改；"
              "**中**=存在争议风险；**提示**=完善性建议。")

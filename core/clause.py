@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from .anchor import Anchor
 from .loader import Document, Line
 
 CN_NUM = "一二三四五六七八九十百零〇两"
@@ -66,6 +67,29 @@ class Clause:
         chap = (self.chapter or "").replace("\xa0", " ").strip()
         head = f"{chap} " if chap else ""
         return f"{head}{self.no}" + (f" {self.title}" if self.title else "")
+
+    @property
+    def loc(self) -> str:
+        """定位说明：PDF 为“第N页”，DOCX 为“段落 P”（首行所在段落号，body 顺序）。"""
+        if self.page:
+            return f"第{self.page}页"
+        for l in self.lines:
+            pi = getattr(l, "para_idx", None)
+            if pi is not None:
+                return f"段落 {pi}"
+        return ""
+
+    def anchor(self) -> Anchor:
+        """首行的统一锚点：PDF = 页码 + 坐标框；DOCX = para_idx + 字符区间（表格内段落带 block）。"""
+        for l in self.lines:
+            pi = getattr(l, "para_idx", None)
+            if pi is not None:
+                return Anchor.from_docx(pi, l.char_start, l.char_end,
+                                        clause_label=self.label, block=l.block)
+        if self.lines:
+            l = self.lines[0]
+            return Anchor.from_pdf(l.page, l.bbox, clause_label=self.label)
+        return Anchor(kind="docx" if not self.page else "pdf", clause_label=self.label)
 
     def snippet(self, limit: int = 160) -> str:
         t = re.sub(r"\s+", " ", self.text).strip()
@@ -343,23 +367,39 @@ def parse_clauses(doc: Document) -> List[Clause]:
             c.bold_ratio = sum(1 for b in bolds if b) / len(bolds)
         c.text = c.text.strip()
 
-    # 既没有"第X条"也没有编号体例时，退化为按页切块（同样不含目录页），保证仍可审查
+    # 既没有"第X条"也没有编号体例时，退化为按页切块（同样不含目录页），保证仍可审查；
+    # DOCX 没有页码：整份文档作为「全文」一个条款（规则方法仍按全文匹配，语义检索用整篇节选）。
     if not clauses:
-        for pno in range(1, doc.page_count + 1):
-            plines = doc.body_lines_of_page(pno)
-            if not plines:
-                continue
-            clauses.append(
-                Clause(
-                    no=f"第{pno}页",
-                    no_int=pno,
-                    chapter="",
-                    title="",
-                    page=pno,
-                    text="\n".join(l.text for l in plines),
-                    lines=plines,
+        if getattr(doc, "kind", "") == "docx":
+            blines = [l for l in doc.body_lines if (l.text or "").strip()]
+            if blines:
+                clauses.append(
+                    Clause(
+                        no="全文",
+                        no_int=1,
+                        chapter="",
+                        title="",
+                        page=0,
+                        text="\n".join(l.text for l in blines),
+                        lines=blines,
+                    )
                 )
-            )
+        else:
+            for pno in range(1, doc.page_count + 1):
+                plines = doc.body_lines_of_page(pno)
+                if not plines:
+                    continue
+                clauses.append(
+                    Clause(
+                        no=f"第{pno}页",
+                        no_int=pno,
+                        chapter="",
+                        title="",
+                        page=pno,
+                        text="\n".join(l.text for l in plines),
+                        lines=plines,
+                    )
+                )
     return clauses
 
 

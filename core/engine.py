@@ -19,6 +19,7 @@ try:
 except Exception:  # pragma: no cover
     import fitz  # type: ignore
 
+from .anchor import is_anchored
 from .clause import Clause
 from .llm import LLMClient
 from .loader import Document
@@ -59,6 +60,37 @@ def norm(s: str) -> str:
 def norm_loose(s: str) -> str:
     """更宽松的匹配口径：去空白、去中英文标点、转小写（用于模型引文回填坐标）。"""
     return _LOOSE_PUNCT.sub("", norm(s or "")).lower()
+
+
+def _norm_with_map(s: str) -> Tuple[str, List[int]]:
+    """与 norm() 同口径，同时返回规范化字符 → 原串下标（DOCX 字符锚点回填用）。"""
+    if not s:
+        return "", []
+    out: List[str] = []
+    idx: List[int] = []
+    for i, ch in enumerate(s):
+        if ch in (" ", "\t", "\u3000"):
+            continue
+        code = ord(ch)
+        if 0xFF01 <= code <= 0xFF5E:
+            out.append(chr(code - 0xFEE0))
+        else:
+            out.append(ch)
+        idx.append(i)
+    return "".join(out), idx
+
+
+def _loose_with_map(s: str) -> Tuple[str, List[int]]:
+    """与 norm_loose() 同口径，同时返回宽松文本字符 → 原串下标。"""
+    ns, nm = _norm_with_map(s)
+    out: List[str] = []
+    idx: List[int] = []
+    for ch, raw_i in zip(ns, nm):
+        if _LOOSE_PUNCT.fullmatch(ch):
+            continue
+        out.append(ch.lower())
+        idx.append(raw_i)
+    return "".join(out), idx
 
 
 _CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
@@ -164,6 +196,8 @@ class Context:
         self.clauses = clauses
         self.llm = llm
         self.use_llm = use_llm
+        # DOCX 文档：证据用段落号+字符区间（Anchor kind="docx"），PDF 用页码+坐标框
+        self.is_docx = getattr(doc, "kind", "") == "docx"
         # 只认正文行：目录页的“第X条 标题 …… 页码”不能作为命中依据/锚点
         self.lines = doc.body_lines
         # 逐行规范文本直接首尾相接（不留换行）：PDF 常在词中间折行（如“保险金/额”），
@@ -241,8 +275,63 @@ class Context:
                 return c
         return None
 
+    def _docx_span(self, line, a: int, b: int, loose: bool = False) -> Tuple[int, int]:
+        """行内规范化（或宽松）文本区间 [a,b) → Line.text 内原串区间（DOCX 锚点回填）。"""
+        _, idx = (_loose_with_map if loose else _norm_with_map)(line.text)
+        base = line.char_start or 0
+        if not idx:
+            return base, base
+        a = max(0, min(a, len(idx)))
+        b = max(a, min(b, len(idx)))
+        if a >= len(idx):
+            return base + len(line.text), base + len(line.text)
+        return base + idx[a], base + (idx[b - 1] + 1 if b > a else idx[a])
+
+    def _docx_ev(self, first, last=None, cs: Optional[int] = None, ce: Optional[int] = None,
+                 ce_last: Optional[int] = None, related: bool = False, quote: str = "",
+                 text: str = "", approx: bool = False) -> dict:
+        """构造 DOCX 证据：para_idx + 段内 [char_start, char_end)（+ 表格 block / 跨段 para_end）。"""
+        c = self.clause_for_line(first)
+        ev = {
+            "kind": "docx",
+            "para_idx": first.para_idx,
+            "block": first.block,
+            "char_start": (first.char_start or 0) if cs is None else int(cs),
+            "char_end": (first.char_end if first.char_end is not None else len(first.text))
+            if ce is None else int(ce),
+            "clause": c.label if c else "",
+            "text": text or first.text,
+            "related": bool(related),
+        }
+        if quote:
+            ev["quote"] = quote
+        if last is not None and last.para_idx != first.para_idx:
+            ev["para_end"] = last.para_idx
+            if ce_last is not None:
+                ev["char_end_last"] = int(ce_last)
+        if approx:
+            ev["approx"] = True
+        return ev
+
+    def _docx_span_ev(self, spans, i: int, e: int, related: bool = False, quote: str = "",
+                      loose: bool = False, text: str = "") -> Optional[dict]:
+        """匹配区间 [i,e) 落在多行（DOCX 多段）上时，换算成首段/末段的原串偏移。"""
+        covered = [(a, b, ln) for (a, b, ln) in spans
+                   if b > i and a < e and getattr(ln, "para_idx", None) is not None]
+        if not covered:
+            return None
+        fa, fb, first = covered[0]
+        cs, ce = self._docx_span(first, max(i, fa) - fa, min(e, fb) - fa, loose=loose)
+        la, lb, last = covered[-1]
+        if last is first:
+            return self._docx_ev(first, None, cs, ce, related=related, quote=quote, text=text)
+        _, ce_last = self._docx_span(last, max(i, la) - la, min(e, lb) - la, loose=loose)
+        return self._docx_ev(first, last, cs, ce, ce_last, related=related, quote=quote, text=text)
+
     def line_anchor(self, line, related: bool = False) -> dict:
         c = self.clause_for_line(line)
+        if self.is_docx and getattr(line, "para_idx", None) is not None:
+            return self._docx_ev(line, related=related)
         return {
             "page": line.page,
             "clause": c.label if c else "",
@@ -277,6 +366,13 @@ class Context:
                     continue
                 e = i + len(p)
                 covered = [l for (a, b, l) in spans if b > i and a < e]
+                if self.is_docx:
+                    ev = self._docx_span_ev(spans, i, e, related=False,
+                                            text="".join(l.text.strip() for l in covered))
+                    if ev is not None:
+                        out.append(ev)
+                    start = i + max(1, len(p) // 2)
+                    continue
                 r = fitz.Rect(covered[0].bbox)
                 for l in covered[1:]:
                     r |= fitz.Rect(l.bbox)
@@ -325,6 +421,12 @@ class Context:
             covered = [ln for (a, b, ln) in spans if b > s and a < e]
             if not covered:
                 continue
+            if self.is_docx:
+                ev = self._docx_span_ev(spans, s, e, related=related, quote=raw, loose=True,
+                                        text=raw if len(raw) <= 300 else covered[0].text)
+                if ev is not None:
+                    return ev
+                continue
             r = fitz.Rect(covered[0].bbox)
             for ln in covered[1:]:
                 r |= fitz.Rect(ln.bbox)
@@ -346,6 +448,9 @@ class Context:
             if score > best_score:
                 best, best_score = ln, score
         if best is not None and best_score >= 0.55:
+            if self.is_docx and getattr(best, "para_idx", None) is not None:
+                return self._docx_ev(best, related=True, quote=raw,
+                                     text=raw if len(raw) <= 300 else best.text, approx=True)
             return {
                 "page": best.page,
                 "clause": self.clause_label_for_line(best),
@@ -398,6 +503,8 @@ class Context:
             return None
         hits, c = best
         _, _, ln = max(hits, key=lambda h: (h[0], -h[1]))
+        if self.is_docx and getattr(ln, "para_idx", None) is not None:
+            return self._docx_ev(ln, related=True)
         return {
             "page": ln.page,
             "clause": c.label,
@@ -486,7 +593,8 @@ def _retrieve_clauses(ctx: Context, keywords: List[str], max_clauses: int = 25,
     buf, used = [], 0
     for c in picked:
         excerpt = _clause_excerpt(c.text, keywords or [], per)
-        block = f"〔{c.label}｜第{c.page}页〕\n{excerpt.strip()}"
+        loc = f"第{c.page}页" if c.page else c.loc
+        block = f"〔{c.label}{'｜' + loc if loc else ''}〕\n{excerpt.strip()}"
         if used + len(block) > max_chars:
             if buf:
                 continue  # 放不下就跳过，继续尝试更短的条款
@@ -529,12 +637,12 @@ def _anchor_keywords(cp: dict) -> List[str]:
 
 
 def _has_bbox(f: Finding) -> bool:
-    return any(e.get("bbox") and len(e.get("bbox")) == 4 for e in (f.evidence or []))
+    """是否已有可回到原文的锚点（PDF：bbox；DOCX：para_idx）。见 core.anchor.is_anchored。"""
+    return any(is_anchored(e) for e in (f.evidence or []))
 
 
 def _has_direct(f: Finding) -> bool:
-    return any(e.get("bbox") and len(e.get("bbox")) == 4 and not e.get("related")
-               for e in (f.evidence or []))
+    return any(is_anchored(e) and not e.get("related") for e in (f.evidence or []))
 
 
 def evaluate(cp: dict, ctx: Context) -> Finding:
@@ -581,7 +689,7 @@ def evaluate(cp: dict, ctx: Context) -> Finding:
             hit_skip = hit_unless = False
         if hit_skip and not hit_unless:
             f.status = ST_NA
-            f.detail = "按条款表述判定为短期产品（非保证续保），不适用长期险的该项要求。"
+            f.detail = params.get("skip_detail") or "按条款表述判定为短期产品（非保证续保），不适用长期险的该项要求。"
             f.confidence = 0.9
             return f
 
@@ -1027,9 +1135,14 @@ def _llm_post(ctx: Context, kind: str, cp: dict, f: Finding) -> None:
     evs = _evidence_from_quotes(ctx, res.get("quotes") or [], related=True)
     if not evs:
         return
-    old = [e for e in (f.evidence or []) if e.get("bbox")]
-    seen = {(e.get("page"), tuple(e.get("bbox") or [])) for e in evs}
-    merged = evs[:3] + [e for e in old if (e.get("page"), tuple(e.get("bbox") or [])) not in seen][:2]
+
+    def _ev_key(e: dict):
+        return (e.get("page"), e.get("para_idx"), e.get("block"), e.get("char_start"),
+                tuple(e.get("bbox") or ()))
+
+    old = [e for e in (f.evidence or []) if is_anchored(e)]
+    seen = {_ev_key(e) for e in evs}
+    merged = evs[:3] + [e for e in old if _ev_key(e) not in seen][:2]
     f.evidence = merged
     f.anchor_kind = "related"
     f.llm_assisted = True

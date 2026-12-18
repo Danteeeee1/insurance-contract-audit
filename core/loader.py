@@ -1,8 +1,10 @@
-"""文档载入：把 PDF / 图片统一解析成"带页码与坐标的文本行"。
+"""文档载入：PDF / 图片 / DOCX → 统一成"带定位信息的文本行"。
 
 - 有文本层的 PDF：直接读字层，同时保留字体加粗信息（用于判断免责条款是否
   履行了"足以引起投保人注意的提示"义务，保险法第 17 条）。
 - 扫描件 / 纯图片：本地 OCR 识别，坐标保留，字体信息不可得（bold=None）。
+- DOCX：由 core/loader_docx.py 解析段落 / 表格单元格 / 自动编号，定位用
+  para_idx（+ char_start/char_end + block），本模块只负责按扩展名分派。
 """
 from __future__ import annotations
 
@@ -32,6 +34,10 @@ class Line:
     size: Optional[float] = None
     shaded: Optional[bool] = None  # 是否有底纹/色块背景（免责条款“背景突出”常见写法）
     is_toc: bool = False      # 目录页/目录条目：只能作索引，不能当正文条款
+    char_start: Optional[int] = None  # DOCX 段落内字符偏移起点（PDF 侧为空；见 core/anchor.py）
+    char_end: Optional[int] = None    # DOCX 段落内字符偏移终点（不含）
+    para_idx: Optional[int] = None    # DOCX：body 顺序段落序号（0-based，含表格内段落；PDF 侧为空）
+    block: Optional[str] = None       # DOCX：表格内段落地址 "tbl:表序:行:列"；正文段落为 None
 
     def to_dict(self) -> dict:
         return {
@@ -42,6 +48,10 @@ class Line:
             "size": self.size,
             "shaded": self.shaded,
             "is_toc": self.is_toc,
+            "char_start": self.char_start,
+            "char_end": self.char_end,
+            "para_idx": self.para_idx,
+            "block": self.block,
         }
 
 
@@ -146,13 +156,15 @@ def detect_toc_pages(lines: Iterable) -> List[int]:
 class Document:
     filename: str
     page_count: int = 0
-    kind: str = "text"          # text | scanned | image
+    kind: str = "text"          # text | scanned | image | docx
     lines: List[Line] = field(default_factory=list)
     page_sizes: List[tuple] = field(default_factory=list)
     ocr_pages: int = 0
     used_ocr: bool = False
     notes: List[str] = field(default_factory=list)
     toc_pages: List[int] = field(default_factory=list)   # 识别出的目录页（1-based）
+    para_count: int = 0         # DOCX：虚拟段落总数（含空段落与表格内段落）
+    table_cells: int = 0        # DOCX：表格内文本段落数
 
     @property
     def body_lines(self) -> List[Line]:
@@ -327,6 +339,12 @@ def _scanned_lines(page, pno: int, dpi: int) -> List[Line]:
 def load_document(path: str, dpi: int = 200, force_ocr: bool = False) -> Document:
     ext = os.path.splitext(path)[1].lower()
     name = os.path.basename(path)
+
+    if ext == ".docx":
+        from .loader_docx import load_docx
+        return load_docx(path)
+    if ext == ".doc":
+        raise ValueError("暂不支持旧版 .doc 格式，请用 Word/WPS 另存为 .docx 后再上传。")
 
     if ext in IMAGE_EXT:
         doc = fitz.open()

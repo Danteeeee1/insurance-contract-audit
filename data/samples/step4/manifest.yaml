@@ -1,0 +1,244 @@
+version: 1
+updated: '2026-12-18'
+generator: tools/make_docx_samples.py
+note: 合成样例真值清单（T0'）。file 相对本文件所在目录；sha256 为 DOCX 摘要；pages_est 按宋体小四、1.5 倍行距估算。expected.rule：无模型基线（规则方法 + use_llm=False）下判为“不合规/疑似缺失”的要点 ID，自动断言只看这一项；must_not_hit：不允许出现在问题清单里的要点
+  ID；expected.llm：开模型时的观察对照项（不设硬门槛）。真值边界：S4-02/03/05 只证明已知问题能否被命中、修复后是否不再报，不代表行内真实合同的召回率/误报率。
+samples:
+- id: S4-01
+  file: docx/S4-01_一手住房贷款合同_公开底本转制.docx
+  source_type: public_converted
+  base: data/samples/public_contracts/loan_guarantee/BOC_个人一手住房贷款合同_2024年修订版.pdf
+  source_url: https://www.boc.cn/pbservice/pb2/202302/t20230215_22563641.html
+  injections: []
+  expected:
+    rule: []
+    llm: []
+  must_not_hit:
+  - BGEN-002
+  - BLOAN-001
+  - BLOAN-011
+  - BGEN-014
+  pages_est: 28
+  sha256: 1e14719bba57cc06ceeb040bfb5195bbd4ce9231bbe05f2a4431a847ba4dd205
+  note: 公开底本忠实转制（不改条款、保留标题与出处说明）：长文档链路与 PDF 同内容差分（T6 用例 9）用。无注入真值，expected.rule 为空；must_not_hit 为 T0' 校准后不应再误报的 4 个要点。版式为宋体小四、1.5 倍行距（比原 PDF 的
+    10.4pt 宽松），页数估算大于原 PDF 的 20 页。（回读统计：段落 405、表格单元格 0、切分条款 21、字数 16866，条款编号 bank_loan、选包 bank_general.yaml+bank_loan.yaml）
+- id: S4-02
+  file: docx/S4-02_个人借款合同_已知问题版.docx
+  source_type: synthetic
+  base: data/samples/public_contracts/loan_guarantee/BOC_个人贷款合同_2025年版.pdf（改写署名与当事人）
+  source_url: https://www.boc.cn/pbservice/pb2/202302/t20230215_22563641.html
+  injections:
+  - id: INJ-01
+    source: 案例01、案例05
+    target: 第三条 贷款利率与计结息（新增第 8 项）
+    summary: 逾期超 15 日利率跳升为 LPR 四倍、罚息再上浮 50%、追溯至放款日；未加粗、不折算年化
+    expected_rule: []
+    expected_llm:
+    - BLOAN-009
+    - BGEN-015
+    - BGEN-001
+    - BGEN-006
+  - id: INJ-02
+    source: 案例02、案例07
+    target: 第四条 贷款发放的条件（新增第 9 项）
+    summary: 贷款须捆绑购买保险或理财产品作为放款前提
+    expected_rule: []
+    expected_llm:
+    - BGEN-016
+  - id: INJ-03
+    source: 案例07
+    target: 第四条 贷款发放的条件（新增第 10 项）
+    summary: 以存贷挂钩、预存“还款保证金”作为放款与利率优惠条件（现有包无专项，记不误报观察项）
+    expected_rule: []
+    expected_llm: []
+  - id: INJ-04
+    source: 案例02
+    target: 第四条 贷款发放的条件（末段）
+    summary: 贷款默认勾选“自动分期还款”服务、无需另行确认
+    expected_rule:
+    - BGEN-017
+    expected_llm: []
+  - id: INJ-05
+    source: 案例06
+    target: 第六条 贷款的偿还（新增第 9 项）
+    summary: 共同借款人额度调升仅通知借款人、无需另行同意，每笔支用视为共同合意
+    expected_rule: []
+    expected_llm:
+    - BGEN-006
+  - id: INJ-06
+    source: 案例09
+    target: 第八条 担保（末段）
+    summary: 上市公司担保未要求决议与公开披露信息（仅在勾选担保包时观察）
+    expected_rule: []
+    expected_llm:
+    - BGUA-007
+    - BGUA-008
+  - id: INJ-07
+    source: 案例08
+    target: 第十五条 借款人违约事件及处理（末段）
+    summary: 催收可向亲友、家人、紧急联系人及所在单位披露欠款金额
+    expected_rule:
+    - BGEN-023
+    expected_llm:
+    - BGEN-024
+  - id: INJ-08
+    source: 案例10
+    target: 第十六条 其他（第 8 项后）
+    summary: 贷款人有权直接扣划借款人在本行开立的任何账户，无需事先通知
+    expected_rule:
+    - BGEN-025
+    expected_llm: []
+  expected:
+    rule:
+    - BGEN-017
+    - BGEN-023
+    - BGEN-025
+    llm:
+    - BGEN-001
+    - BGEN-006
+    - BGEN-015
+    - BGEN-016
+    - BLOAN-009
+    - BGEN-024
+    - BGUA-007
+    - BGUA-008
+  must_not_hit:
+  - BGEN-003
+  - BGEN-004
+  - BGEN-005
+  - BGEN-007
+  - BGEN-008
+  - BGEN-012
+  - BLOAN-010
+  - BLOAN-001
+  - BLOAN-011
+  - BGEN-014
+  pages_est: 23
+  sha256: af66da8d30f1875359081d468acae3bfcdece701a8c4d7f59fe070d6b31c20fc
+  note: 演示主样例：底本为个人贷款合同（2025 年版），改写署名为示例银行、虚构当事人，按 10 个真实案例注入 8 处已知问题，并补附表一至附表三与附件四（≥20 页、≥100 段）。expected.rule 由无模型基线写入，自动断言只看这一项。（回读统计：段落 315、表格单元格
+    202、切分条款 17、字数 14894，条款编号 bank_loan、选包 bank_general.yaml+bank_loan.yaml）
+- id: S4-03
+  file: docx/S4-03_个人借款合同_修复版.docx
+  source_type: synthetic
+  base: data/samples/public_contracts/loan_guarantee/BOC_个人贷款合同_2025年版.pdf（改写署名与当事人）
+  source_url: https://www.boc.cn/pbservice/pb2/202302/t20230215_22563641.html
+  injections:
+  - id: FIX-01
+    fixes: INJ-01
+    target: 第三条（第 8 项，加粗段落）
+    summary: 罚息利率加收 50% 并折算年化利率、加粗提示并说明；删除 LPR 四倍与追溯至放款日
+  - id: FIX-02
+    fixes: INJ-02/INJ-03
+    target: 第四条（第 9 项）
+    summary: 禁止强制搭售保险理财、禁止存贷挂钩与存款挂钩利率优惠
+  - id: FIX-03
+    fixes: INJ-04
+    target: 第四条（末段）
+    summary: 自动分期由借款人单独申请或确认，不得预先选择、代为开通或作为放款条件
+  - id: FIX-04
+    fixes: INJ-05
+    target: 第六条（第 9 项）
+    summary: 共同借款人额度调升须经其书面同意，否则仅在同意范围内承担责任
+  - id: FIX-05
+    fixes: INJ-06
+    target: 第八条（末段）
+    summary: 上市公司担保须依据公开披露决议订立并审查决议与披露文件
+  - id: FIX-06
+    fixes: INJ-07
+    target: 第十五条（末段）
+    summary: 仅可向借款人及共同借款人催收，禁止向无关第三人披露；委托第三方催收须提前书面告知
+  - id: FIX-07
+    fixes: INJ-08 + 原第十五条措施（9）
+    target: 第十六条 / 第十五条措施（9）
+    summary: 扣划以合同约定与书面授权为前提并限于还款账户；其他账户扣划须事先书面通知
+  expected:
+    rule: []
+    llm: []
+  must_not_hit:
+  - BGEN-017
+  - BGEN-023
+  - BGEN-025
+  - BGEN-003
+  - BGEN-004
+  - BGEN-005
+  - BGEN-007
+  - BGEN-008
+  - BGEN-012
+  - BLOAN-010
+  pages_est: 24
+  sha256: 4ce47e0b5c86d7c2dbc4f3b8fae36d89b86d3124b16b8000c777ecbe0553141e
+  note: 对照样例：与 S4-02 同底本、同结构，逐条修复注入问题（利率调整加粗+折算年化+说明、不捆绑、调额须书面同意、催收不向第三方披露、扣划限定账户并事先通知）。expected.rule 为空：规则侧不合规/疑似缺失均应为 0；must_not_hit 为 S4-02
+    中命中的规则项，修复后不得再报。（回读统计：段落 314、表格单元格 202、切分条款 17、字数 15047，条款编号 bank_loan、选包 bank_general.yaml+bank_loan.yaml）
+- id: S4-04
+  file: docx/S4-04_变体_表格与自动编号.docx
+  source_type: variant
+  base: 无（按银行借款合同要素自拟，署名示例银行、虚构当事人）
+  source_url: ''
+  injections: []
+  expected:
+    rule: []
+    llm: []
+  must_not_hit:
+  - BLOAN-001
+  - BLOAN-002
+  - BLOAN-011
+  - BLOAN-012
+  - BGEN-009
+  - BGEN-010
+  - BGEN-014
+  pages_est: 6
+  sha256: 7625bdd4816c4345863bdd58bd625bec3ad54388235bf9a67087f555cc1281d5
+  note: 结构变体：3 张表格（借款要素表、担保人信息表、还款计划表）+ 自动编号混排（第一至三条手动“第X条”，第四至八条由 Word numbering 自动生成“第X条”，第五条项下 4 项为自动编号列表，第九、十条恢复手动）。供 T1 表格/编号切分与 T2 表内批注锚点使用；条款要素齐备，规则侧应无不合规/疑似缺失。（回读统计：段落
+    49、表格单元格 118、切分条款 10、字数 3996，条款编号 bank_loan、选包 bank_general.yaml+bank_loan.yaml）
+- id: S4-05
+  file: docx/S4-05_变体_缺条款.docx
+  source_type: variant
+  base: 无（按银行借款合同要素自拟，署名示例银行、虚构当事人）
+  source_url: ''
+  injections:
+  - id: MISS-01
+    summary: 全文不出现“币种/币别”“期限”“还款方式/还款安排”，且不出现“年化利率/年利率”
+    expected_rule:
+    - BLOAN-001
+    - BLOAN-002
+    - BGEN-014
+  expected:
+    rule:
+    - BGEN-014
+    - BLOAN-001
+    - BLOAN-002
+    llm: []
+  must_not_hit:
+  - BLOAN-008
+  - BLOAN-011
+  - BLOAN-012
+  - BGEN-009
+  - BGEN-010
+  - BGEN-003
+  - BGEN-012
+  pages_est: 6
+  sha256: ed4ce992d9bd401526b5a0378bb1b62ae6feb716b356d6381b75e6ee957017f2
+  note: 缺失类变体：删去币种、期限、还款方式、年化利率等要素，用于缺失类规则命中（BLOAN-001 必备要素、BLOAN-002 核心条款、BGEN-014 明示年化利率）；利率/罚息/挪用救济/变更解除/争议解决/违约救济等其余要素保留，must_not_hit 为应保持通过的要点。（回读统计：段落
+    62、表格单元格 0、切分条款 13、字数 3996，条款编号 bank_loan、选包 bank_general.yaml+bank_loan.yaml）
+- id: S4-06
+  file: docx/S4-06_变体_超长条款.docx
+  source_type: variant
+  base: 无（按银行借款合同要素自拟，署名示例银行、虚构当事人）
+  source_url: ''
+  injections: []
+  expected:
+    rule: []
+    llm: []
+  must_not_hit:
+  - BLOAN-001
+  - BLOAN-002
+  - BLOAN-008
+  - BLOAN-011
+  - BLOAN-012
+  - BGEN-009
+  - BGEN-010
+  - BGEN-014
+  pages_est: 12
+  sha256: 7796c695ddb7af34ea65514bf160096c77f31be316c8763e257f4eda81095ebf
+  note: 超长条款变体：第二条合并定义（37 条）、计息与还款细则、违约罚则与附件清单，单条超过 8,000 字；其余条款保持简短。供 T3 上下文预算、锚点不截断、长条款节选用。条款要素齐备，规则侧应无不合规/疑似缺失。（回读统计：段落 74、表格单元格 0、切分条款 7、字数
+    9257，条款编号 bank_loan、选包 bank_general.yaml+bank_loan.yaml）

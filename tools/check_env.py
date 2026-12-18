@@ -60,7 +60,7 @@ def probe_python(exe: str) -> Tuple[bool, str]:
     if not exe or not os.path.exists(exe):
         return False, "路径不存在"
     code = (
-        "import streamlit,pymupdf,rapidocr_onnxruntime,cv2,numpy,pandas,yaml,requests,PIL;"
+        "import streamlit,pymupdf,rapidocr_onnxruntime,cv2,numpy,pandas,yaml,requests,PIL,docx;"
         "print(streamlit.__version__)"
     )
     try:

@@ -35,7 +35,8 @@ class LLMClient:
     def enabled(self) -> bool:
         return bool(self.api_key)
 
-    def _chat(self, system: str, user: str, json_mode: bool = True) -> Optional[str]:
+    def _chat(self, system: str, user: str, json_mode: bool = True,
+              timeout: Optional[float] = None) -> Optional[str]:
         if not self.enabled:
             self.last_error = "未配置 API Key"
             return None
@@ -59,7 +60,7 @@ class LLMClient:
                     "Content-Type": "application/json",
                 },
                 json=payload,
-                timeout=self.timeout,
+                timeout=timeout or self.timeout,
             )
             if resp.status_code != 200:
                 self.last_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
@@ -89,6 +90,10 @@ class LLMClient:
         return None
 
     # ------------------------------------------------------------------
+    def classify_contract(self, system: str, user: str) -> Optional[Dict]:
+        """低置信合同类型复核（core.classify.llm_refine 调用；单次、8 秒超时）。"""
+        return self._parse_json(self._chat(system, user, json_mode=True, timeout=8))
+
     def judge(self, checkpoint: dict, context: str, doc_name: str) -> Optional[Dict]:
         """对单个要点做语义判定。返回 {verdict, reason, evidence:[原文片段], suggestion}"""
         ask = (checkpoint.get("params") or {}).get("ask") or checkpoint.get("requirement", "")
