@@ -234,6 +234,16 @@ def _file_hash(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest()[:16]
 
 
+def _state_id(uf, seen: dict) -> str:
+    """UI 状态键：内容哈希 + 上传件唯一 ID（file_id），同内容重复上传也不会撞 key。"""
+    base = _file_hash(uf.getvalue())
+    fid = str(getattr(uf, "file_id", "") or "")[:8]
+    sid = f"{base}_{fid}" if fid else base
+    n = seen.get(sid, 0)
+    seen[sid] = n + 1
+    return sid if n == 0 else f"{sid}_{n}"
+
+
 def _classify_upload(uf, dpi: int, force_ocr: bool, llm=None, llm_tag: str = "off",
                      ai_select: bool = False, progress=None):
     """上传文件 → (内容哈希, ClassifyResult)。按「内容哈希 + 识别参数 + 模型」缓存，避免重复解析/OCR。
@@ -264,7 +274,8 @@ def _classify_upload(uf, dpi: int, force_ocr: bool, llm=None, llm_tag: str = "of
         for k in list(st.session_state.keys()):
             ks = str(k)
             if ks in (f"route_packs_{h}", f"route_ok_{h}", f"route_override_{h}", f"skip_ok_{h}") \
-                    or ks.startswith(f"skip_cancel_{h}_"):
+                    or ks.startswith((f"skip_cancel_{h}_", f"route_packs_{h}_", f"route_ok_{h}_",
+                                      f"route_override_{h}_", f"skip_ok_{h}_")):
                 st.session_state.pop(k, None)
     return h, cache[h]["result"]
 
@@ -501,13 +512,15 @@ with tab_run:
             st.caption("规则识别只看文档开头名称区（PDF 取首页文本，Word 取开头文本；先剥离机构名）+ 正文词频佐证；"
                        "低置信 / 非合同 / 混合类型不预选业务包，须人工点选并勾选确认。"
                        "（侧栏开启“AI 参与选包与适用性判断”可让模型复核选包）")
+        _seen_ids = {}
         for uf in uploaded:
             cph = st.empty()
-            h, res = _classify_upload(
+            _base, res = _classify_upload(
                 uf, dpi, force_ocr, llm_aux, llm_tag, ai_select_eff,
                 progress=lambda done, total, msg, _n=uf.name: cph.info(
                     f"识别中：{_n}｜{msg}" + (f"（{done}/{total}）" if total > 1 else "")))
             cph.empty()
+            h = _state_id(uf, _seen_ids)
             wk, ok_key = f"route_packs_{h}", f"route_ok_{h}"
             if wk not in st.session_state:
                 st.session_state[wk] = list(res.packs)
@@ -668,10 +681,11 @@ with tab_run:
             else:
                 plans.append({"name": nm, "path": p, "files": list(sel_packs), "route": None, "source": "manual"})
         elif auto_mode:
+            _seen_ids = {}
             for uf in uploaded:
                 data = uf.getvalue()
-                h = _file_hash(data)
-                ent = (st.session_state.get("route_cache") or {}).get(h)
+                h = _state_id(uf, _seen_ids)
+                ent = (st.session_state.get("route_cache") or {}).get(_file_hash(data))
                 if not ent:
                     st.warning(f"{uf.name} 的识别结果已失效，请重新上传。")
                     continue
