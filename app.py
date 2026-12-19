@@ -26,7 +26,7 @@ from core.llm import LLMClient
 from core.loader import load_document
 from core.ocr import engine_status
 from core.pipeline import (
-    CHANNEL_DOCX, CHANNEL_PDF, annotate_pdf_file, classify_loaded, run_audit_file,
+    CHANNEL_DOCX, CHANNEL_PDF, annotate_docx_file, annotate_pdf_file, classify_loaded, run_audit_file,
 )
 from core.registry import DATA_DIR, list_packs, load_checkpoints, load_regulations
 from core import report as report_mod
@@ -105,8 +105,16 @@ def load_config() -> dict:
                     cfg[k] = v
         except Exception:
             pass
-    if os.environ.get("DEEPSEEK_API_KEY"):
+    if os.environ.get("LLM_MOCK"):
+        cfg["llm"]["mock_env"] = True  # 由 LLMClient 内部识别 LLM_MOCK=1；仅用于界面提示
+    if os.environ.get("LLM_API_KEY"):
+        cfg["llm"]["api_key"] = os.environ["LLM_API_KEY"]
+    elif os.environ.get("DEEPSEEK_API_KEY"):
         cfg["llm"]["api_key"] = os.environ["DEEPSEEK_API_KEY"]
+    if os.environ.get("LLM_BASE_URL"):
+        cfg["llm"]["base_url"] = os.environ["LLM_BASE_URL"]
+    if os.environ.get("LLM_MODEL"):
+        cfg["llm"]["model"] = os.environ["LLM_MODEL"]
     return cfg
 
 
@@ -126,6 +134,21 @@ def cfg_save_llm(api_key: str, base_url: str, model: str,
                         "ai_recheck_pass": bool(ai_recheck_pass), "ai_advice": bool(ai_advice)})
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
+
+
+def _make_llm(use_llm: bool, cfg_llm: dict, api_key: str = "", base_url: str = "", model: str = ""):
+    """按配置构造模型客户端：providers 多端点 / 旧单段 UI 字段 / LLM_MOCK=1；不可用返回 None。"""
+    if not use_llm:
+        return None
+    cfg_llm = cfg_llm or {}
+    try:
+        if isinstance(cfg_llm.get("providers"), list) and cfg_llm.get("providers"):
+            cli = LLMClient.from_config(cfg_llm)
+        else:
+            cli = LLMClient(api_key=api_key or "", base_url=base_url or "", model=model or "")
+        return cli if cli.enabled else None
+    except Exception:
+        return None
 
 
 @st.cache_resource(show_spinner=False)
@@ -195,6 +218,15 @@ def _refresh_result(r: dict) -> None:
         try:
             r["annot"] = annotate_pdf_file(r["path"], r, statuses=sts,
                                            include_passed=bool(opts.get("include_passed")))
+        except Exception as exc:
+            r["annot"] = dict(an)
+            r["annot"]["error"] = f"{type(exc).__name__}: {exc}"
+    elif an.get("data") and r.get("channel") == CHANNEL_DOCX and r.get("path"):
+        opts = r.get("annot_opts") or {}
+        sts = (ST_FAIL, ST_MISSING, ST_REVIEW) if opts.get("with_review") else (ST_FAIL, ST_MISSING)
+        try:
+            r["annot"] = annotate_docx_file(r["path"], r, statuses=sts,
+                                            include_passed=bool(opts.get("include_passed")))
         except Exception as exc:
             r["annot"] = dict(an)
             r["annot"]["error"] = f"{type(exc).__name__}: {exc}"
@@ -320,13 +352,13 @@ channel_label = st.radio(
     "审查通道", [CH_PDF, CH_DOCX], index=0, horizontal=True, key="doc_channel",
     label_visibility="collapsed",
     help="两条通道共用同一审查内核与要点包，解析与导出各自独立：PDF / 图片通道保留批注版 PDF；"
-         "Word 通道直接解析段落、表格与自动编号（批注版 DOCX 由 T2 接入）。",
+         "Word 通道直接解析段落、表格与自动编号，并输出批注版 DOCX（标准 Word 批注）。",
 )
 channel = CHANNEL_DOCX if channel_label.startswith("Word") else CHANNEL_PDF
 st.caption(
     "当前通道：PDF / 图片 → 证据 = 页码 + 坐标框，可导出批注版 PDF（原件不动）"
     if channel == CHANNEL_PDF else
-    "当前通道：Word（DOCX）→ 证据 = 段落号 + 字符区间（表格内段落带 tbl 地址），可导出意见书 Markdown / 台账 CSV；批注版 DOCX 由 T2 接入"
+    "当前通道：Word（DOCX）→ 证据 = 段落号 + 字符区间（表格内段落带 tbl 地址），可导出意见书 Markdown / 台账 CSV / 批注版 DOCX（原件不动）"
 )
 
 # ---------------------------------------------------------------------- sidebar
@@ -378,11 +410,18 @@ with st.sidebar:
         annotate_all = st.checkbox("连「通过」项也批注", value=False, disabled=not annotate_on,
                                    help="默认只批注不合规、疑似缺失；一般无需勾选。")
     else:
-        force_ocr, dpi, annotate_on, annotate_all, annotate_review = False, 220, False, False, False
+        force_ocr, dpi = False, 220
         st.markdown("### Word 文档解析（DOCX 通道）")
         st.caption("直接读取段落、表格单元格与 numbering.xml 自动编号（如“第四条”“1、”），按「段落号 + 字符区间」锚定，"
-                   "不依赖 OCR 与页码。批注版 DOCX 由 T2（core.annotate_docx）接入；"
-                   "当前导出预审意见书（Markdown）与审查台账（CSV）。")
+                   "不依赖 OCR 与页码。批注版 DOCX 使用 Word 标准批注（comments.xml），锚到被命中句子（表格内段落同样可锚）。")
+        annotate_on = st.checkbox("输出批注版 DOCX（原件不动，另存副本）", value=True, key="annot_docx_on",
+                                  help="在原件副本上用 Word 批注写回：固定四行（【等级·要点编号】/结论/依据/建议），"
+                                       "锚定到命中句子；python-docx 1.2 标准批注，Word/WPS 侧边栏可见。")
+        annotate_review = st.checkbox("同时批注「需人工确认」项", value=False, disabled=not annotate_on,
+                                      key="annot_docx_review",
+                                      help="默认只批注“不合规 + 疑似缺失”；勾选后一并批注需人工确认项。")
+        annotate_all = st.checkbox("连「通过」项也批注", value=False, disabled=not annotate_on,
+                                   key="annot_docx_all", help="默认只批注问题项；一般无需勾选。")
 
     st.markdown("---")
     st.markdown("### 大模型（可选）")
@@ -443,12 +482,13 @@ with st.sidebar:
         if c_test.button("测试 API 连接", use_container_width=True, key="test_llm_btn",
                          help="向当前 Base URL 发送一次最小请求（max_tokens=5，不发送合同内容），"
                               "验证 API 地址、Key 与模型名是否可用"):
-            if not (api_key or "").strip():
-                st.warning("请先填写 API Key 再测试连接。")
+            _tc_client = _make_llm(True, cfg["llm"], api_key, base_url, model)
+            if _tc_client is None:
+                st.warning("请先填写 API Key（或配置 llm.providers / 环境变量 LLM_API_KEY）再测试连接。")
             else:
                 with st.spinner("正在测试 API 连接…"):
                     try:
-                        _tc = LLMClient(api_key=api_key, base_url=base_url, model=model).test_connection()
+                        _tc = _tc_client.test_connection()
                     except Exception as exc:
                         _tc = {"ok": False, "message": f"{type(exc).__name__}: {exc}", "endpoint": ""}
                 if _tc.get("ok"):
@@ -498,9 +538,8 @@ with tab_run:
 
     # ---- 自动模式：上传即识别 → 逐份结果卡（选包可增删；低置信/非合同须确认）
     auto_ready = True
-    llm_aux = LLMClient(api_key=api_key, base_url=base_url, model=model) \
-        if (use_llm and (api_key or "").strip()) else None
-    llm_tag = (f"{base_url}|{model}|sel{int(ai_select_eff)}|{AI_ROUTE_VERSION}" if llm_aux is not None else "off")
+    llm_aux = _make_llm(use_llm, cfg["llm"], api_key, base_url, model)
+    llm_tag = (f"{llm_aux.identity()}|sel{int(ai_select_eff)}|{AI_ROUTE_VERSION}" if llm_aux is not None else "off")
     if auto_mode and uploaded:
         if ai_select_eff:
             st.markdown("#### ① 识别与选包（AI 参与，逐份确认）")
@@ -710,10 +749,9 @@ with tab_run:
         elif any(not p["files"] for p in plans):
             st.warning("存在未选择任何要点包的文件，请先完成选包。")
         else:
-            llm = LLMClient(api_key=api_key or "", base_url=base_url, model=model) if use_llm else None
-            if use_llm and not (api_key or "").strip():
-                st.info("未填写 API Key，本次仅运行规则引擎。")
-                llm = None
+            llm = _make_llm(use_llm, cfg["llm"], api_key or "", base_url, model) if use_llm else None
+            if use_llm and llm is None:
+                st.info("未配置可用的模型（API Key / llm.providers / 环境变量均不可用），本次仅运行规则引擎。")
 
             rb = st.session_state.get("results_by_channel")
             if not isinstance(rb, dict):
@@ -761,6 +799,15 @@ with tab_run:
                         _sts = ((ST_FAIL, ST_MISSING, ST_REVIEW) if annotate_review
                                 else (ST_FAIL, ST_MISSING))
                         annot = annotate_pdf_file(path, r, statuses=_sts, include_passed=annotate_all)
+                    except Exception as exc:  # 批注失败不阻断审查结论输出
+                        annot = {"data": None, "stat": None,
+                                 "error": f"{type(exc).__name__}: {exc}"}
+                elif r["channel"] == CHANNEL_DOCX and annotate_on:
+                    prog.progress((i + 0.85) / len(plans), text=f"生成批注版 DOCX：{name}")
+                    try:
+                        _sts = ((ST_FAIL, ST_MISSING, ST_REVIEW) if annotate_review
+                                else (ST_FAIL, ST_MISSING))
+                        annot = annotate_docx_file(path, r, statuses=_sts, include_passed=annotate_all)
                     except Exception as exc:  # 批注失败不阻断审查结论输出
                         annot = {"data": None, "stat": None,
                                  "error": f"{type(exc).__name__}: {exc}"}
@@ -881,10 +928,10 @@ with tab_run:
                                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                    type="primary", use_container_width=True, key=f"annot_{r['name']}")
             else:
-                d3.button("批注版 DOCX（T2 接入）", disabled=True, use_container_width=True,
+                d3.button("批注版 DOCX 未生成", disabled=True, use_container_width=True,
                           key=f"annot0_{r['name']}")
-            st.caption("Word 通道：导出预审意见书（Markdown）与审查台账（CSV）；批注版 DOCX 由 T2 的 "
-                       "core.annotate_docx 接入（锚点：段落号 + 字符区间，表格内段落带 tbl 地址）。")
+            st.caption("Word 通道：导出预审意见书（Markdown）、审查台账（CSV）与批注版 DOCX（标准 Word 批注，"
+                       "固定四行并锚到命中句子；表格内段落同样可锚；原件不动）。")
         elif an.get("data"):
             d3.download_button("下载批注版 PDF", an["data"],
                                file_name=f"{stem}_批注版.pdf", mime="application/pdf",
@@ -896,18 +943,35 @@ with tab_run:
             st.warning(f"批注版生成失败（审查结论不受影响）：{an['error']}")
         elif an.get("stat"):
             st_annot = an["stat"]
-            review_txt = (
-                f"需人工确认已框选 {st_annot['anchored_review']}/{st_annot['total_review']} 项，"
-                if (r.get("annot_opts") or {}).get("with_review") else
-                f"需人工确认 {st_annot['total_review']} 项仅在摘要清单列出（未框选、侧栏可勾选一并批注），"
-            )
-            st.caption(
-                f"批注版：{st_annot['n_box']} 处框选 + {st_annot['n_note']} 条页边便签，"
-                f"覆盖 {st_annot['n_finding']} 个要点；文首置顶摘要 {st_annot['summary_pages']} 页"
-                f"（侧栏可跳转，原件页码已同步标注为 P原页），{review_txt}"
-                f"疑似缺失已锚定 {st_annot['anchored_missing']}/{st_annot['total_missing']} 项；"
-                f"原件未作任何修改。（{st_annot['size'] / 1024:.0f} KB）"
-            )
+            if str(st_annot.get("kind") or "") == "docx" or r.get("channel") == CHANNEL_DOCX:
+                _with_rev = bool((r.get("annot_opts") or {}).get("with_review"))
+                _rev_txt = (
+                    f"需人工确认已批注 {st_annot.get('anchored_review', 0)}/{st_annot.get('total_review', 0)} 项；"
+                    if _with_rev else
+                    f"需人工确认 {st_annot.get('total_review', 0)} 项仅在清单列出（未批注，侧栏可勾选一并批注）；"
+                )
+                _unres = st_annot.get("n_unresolved", 0)
+                st.caption(
+                    f"批注版 DOCX：{st_annot.get('n_comment', 0)} 条批注（可锚定命中 "
+                    f"{st_annot.get('n_anchored', 0)}/{st_annot.get('n_finding', 0)} 项"
+                    + (f"，未锚定 {_unres} 项仅列清单" if _unres else "")
+                    + f"）；{_rev_txt}"
+                    + f"疑似缺失已批注 {st_annot.get('anchored_missing', 0)}/{st_annot.get('total_missing', 0)} 项；"
+                    + f"原件未作任何修改。（{st_annot.get('size', 0) / 1024:.0f} KB）"
+                )
+            else:
+                review_txt = (
+                    f"需人工确认已框选 {st_annot['anchored_review']}/{st_annot['total_review']} 项，"
+                    if (r.get("annot_opts") or {}).get("with_review") else
+                    f"需人工确认 {st_annot['total_review']} 项仅在摘要清单列出（未框选、侧栏可勾选一并批注），"
+                )
+                st.caption(
+                    f"批注版：{st_annot['n_box']} 处框选 + {st_annot['n_note']} 条页边便签，"
+                    f"覆盖 {st_annot['n_finding']} 个要点；文首置顶摘要 {st_annot['summary_pages']} 页"
+                    f"（侧栏可跳转，原件页码已同步标注为 P原页），{review_txt}"
+                    f"疑似缺失已锚定 {st_annot['anchored_missing']}/{st_annot['total_missing']} 项；"
+                    f"原件未作任何修改。（{st_annot['size'] / 1024:.0f} KB）"
+                )
 
         show = st.radio("显示范围", ["问题项（不合规/疑似缺失）", "全部要点", "仅需人工确认"],
                         horizontal=True, key=f"scope_{r['name']}", label_visibility="collapsed")
@@ -1078,17 +1142,18 @@ with tab_claim:
     st.markdown("### 销售口径核查（业务员提到的点，条款里有没有）")
     st.caption("把业务员的话术/承诺贴进来，系统逐条与条款比对：A 明确支持 · B 需附加条件但未说明 · C 与条款矛盾 · D 条款未提及。"
                "本功能依赖大模型，需在左侧启用并配置 API Key。")
-    if not (use_llm and (api_key or "").strip()):
-        st.info("当前未启用大模型，无法进行语义比对。可在左侧开启并填写 API Key。")
+    _claim_client = _make_llm(use_llm, cfg["llm"], api_key or "", base_url, model) if use_llm else None
+    if _claim_client is None:
+        st.info("当前未启用大模型，无法进行语义比对。可在左侧开启并填写 API Key（或配置 llm.providers）。")
     target = st.selectbox("比对基准合同", [r["name"] for r in results] if results else ["（请先在“审查结果”页完成一次审查）"])
     claims_txt = st.text_area(
         "业务员话术（一行一条，或用句号分隔）",
         placeholder="例如：\n这个产品保证续保，停售了也能续\n确诊即赔，不用住院也能赔\n随时可以全额退保，一分不损失",
         height=180,
     )
-    if st.button("开始比对", type="primary", disabled=not (results and claims_txt.strip() and use_llm)):
+    if st.button("开始比对", type="primary", disabled=not (results and claims_txt.strip() and _claim_client is not None)):
         r = next((x for x in results if x["name"] == target), None)
-        llm = LLMClient(api_key=api_key, base_url=base_url, model=model)
+        llm = _make_llm(True, cfg["llm"], api_key or "", base_url, model)
         claims = [c.strip(" 　") for c in re.split(r"[\n。；;]+", claims_txt) if len(c.strip()) > 3]
 
         # 用 n-gram 重叠挑出最相关的条款，控制上下文长度
@@ -1139,9 +1204,9 @@ with tab_about:
 | 通道 | 支持格式 | 解析与锚点 | 导出 |
 | --- | --- | --- | --- |
 | PDF / 图片通道 | `.pdf`、`.png/.jpg/.bmp/.tif/...` | 文本层（页码 + 坐标框）或本地 OCR；批注版 PDF 在**副本**上框选命中条款并加页边便签、文首置顶摘要页，原件不动 | 预审意见书 Markdown、审查台账 CSV、**批注版 PDF** |
-| Word 文档通道（DOCX） | `.docx` | `core/loader_docx.py`：正文段落、表格单元格（块地址 `tbl:表序:行:列`）、`numbering.xml` 自动编号还原（如“第四条”“1、”）；锚点 = 段落号 `para_idx` + 字符区间 `[char_start, char_end)`，表格内段落同样可锚 | 预审意见书 Markdown、审查台账 CSV；批注版 DOCX 由 T2（`core.annotate_docx`）接入，出口已预留 |
+| Word 文档通道（DOCX） | `.docx` | `core/loader_docx.py`：正文段落、表格单元格（块地址 `tbl:表序:行:列`）、`numbering.xml` 自动编号还原（如“第四条”“1、”）；锚点 = 段落号 `para_idx` + 字符区间 `[char_start, char_end)`，表格内段落同样可锚 | 预审意见书 Markdown、审查台账 CSV、**批注版 DOCX**（`core/annotate_docx.py`：标准 Word 批注，固定四行 `【等级·编号】/结论/依据/建议`，锚到命中句子；原件不动） |
 
-**面向平台插件的分层**：`core/pipeline.py` 是统一入口（`classify_loaded / classify_file / run_audit_file / annotate_pdf_file`），不依赖 Streamlit、不持有界面状态；`app.py` 只是两条通道的薄界面。后期嵌入对方平台时，宿主后端或插件直接调用 `core.pipeline` 即可，两条通道的解析、锚点与导出互不耦合；AI 增强同样通过参数开关（`ai_select` / `ai_review` / `ai_recheck_pass` / `ai_advice` / `skip_checkpoints`），不绑界面。
+**面向平台插件的分层**：`core/pipeline.py` 是统一入口（`classify_loaded / classify_file / run_audit_file / annotate_pdf_file / annotate_docx_file`），不依赖 Streamlit、不持有界面状态；`app.py` 只是两条通道的薄界面。后期嵌入对方平台时，宿主后端或插件直接调用 `core.pipeline` 即可，两条通道的解析、锚点与导出互不耦合；AI 增强同样通过参数开关（`ai_select` / `ai_review` / `ai_recheck_pass` / `ai_advice` / `skip_checkpoints`），不绑界面。模型传输层 `core/llm_router.py` 支持多 provider / fallback / 重试 / json_mode 自动降级 / 缓存 / 并发 / 180s 预算 / `LLM_MOCK=1`（`config.example.yaml` 有完整结构，`tools/llm_smoke.py` 三步冒烟）。
 
 **工作流**：选择通道（PDF / 图片 或 Word）→ 上传 → 自动识别合同类型并推荐要点包（逐份确认，可改选；也可在侧栏切到「手动指定」）→ 解析（PDF 判字层/扫描件；DOCX 还原段落/表格/编号）
 → 条款切分（章—条结构，保留锚点：PDF 页码+坐标，DOCX 段落号+字符区间）→ 逐要点判定（规则 + 要点 `applies_to` 适用性矩阵 + 可选 AI 复核/反查/预审）→ 结论锚定原文 + 标注依据 → 人工复核（可采纳/驳回 AI 预审建议）→ 导出。
@@ -1182,6 +1247,7 @@ with tab_about:
 7. 批注版默认只框「不合规 + 疑似缺失」；“需人工确认”在摘要清单列出，侧栏可勾选一并批注。批注入口拒绝二次批注（`_批注版`/已有注释/含摘要页），解析时也会剥离置顶摘要页。
 8. 判例合同评估（2026-12-19）：42 条已核实误报在规则侧全部修复（离线生效）；剩余 33 条灰项需人工定性，规则要点包仍为征询稿，正式对外前须经法务评审。
 9. OCR 防卡死（2026-12-19）：OCR 会话限 4 线程并关闭线程自旋；渲染受单边 3600px / 总 12MP 上限约束（超限自动降采样并在解析说明中注明；图片按原始像素 1:1 OCR，不再被 200/220 DPI 放大）。单页识别超过 60s 或引擎初始化超过 45s 即判定挂起，跳过后续页面的 OCR 并退回文本层，结果页解析说明会写明超时页码；扫描件逐页显示 OCR 进度；类型识别与审查复用同一份已解析文档，不再二次 OCR。健康自检：`python tools/ocr_selftest.py`；可用 `IA_OCR_TIMEOUT` / `IA_OCR_INIT_TIMEOUT` / `IA_OCR_THREADS` / `IA_OCR_MAX_SIDE` / `IA_OCR_MAX_PIXELS` 调整。
+10. 第四步 T4'/T2（2026-12-20）：`core/llm_router.py` 支持 OpenAI 兼容多 provider（active/fallback/tasks/compat/headers/verify）、env 优先与旧配置兼容、429/5xx/超时退避重试、401/403/404 停用转 fallback、response_format 400 自动降级、非法 JSON/截断各重试 1 次、schema+引文回验通过才写缓存、provider 并发与 180s 预算、`LLM_MOCK=1`；`tools/mock_openai_server.py`（127.0.0.1，`/__stats` `/__config` `/__reset`）与 `tools/llm_smoke.py` 配套。批注版 DOCX（`core/annotate_docx.py`）已接入管线、界面与 CLI：固定四行 Word 批注、run 边界差分、表内段落/自动编号偏移换算、未锚定项单独计数、防二次批注、`extract_comment_ranges()` 回读校验；默认只批注不合规+疑似缺失，侧栏可勾选需人工确认/通过项。
 
 **合规声明**：本工具输出为机器预审意见，供审查人员参考，不构成法律意见，不能替代人工审查结论。
 """
@@ -1201,6 +1267,8 @@ with tab_about:
 │  ├─ classify.py          # 合同类型识别 → 要点包自动选择（车险/通用类合同规则）；ai_route：AI 选包与适用性
 │  ├─ engine.py            # 规则引擎（6 种方法 + 中文数字 + 字体/居中显著提示 + applies_to 适用性）+ AI 复核/反查/预审 + PDF/DOCX 锚点
 │  ├─ annotate.py          # 批注版 PDF（仅 PDF / 图片通道；默认只框问题项；防二次批注/摘要剥离）
+│  ├─ annotate_docx.py     # 批注版 DOCX（T2）：run 拆分 + Word 标准批注；固定四行；表内段落可锚；防二次批注；范围回读
+│  ├─ llm_router.py        # OpenAI 兼容多 provider 适配层（重试/fallback/json_mode 降级/缓存/并发/预算/LLM_MOCK=1）
 │  ├─ llm.py               # 语义判定 / 话术比对 / 选包复核 / 规则结论复核 / 通过项反查 / 人工项预审（OpenAI 格式端点，可关）
 │  └─ report.py            # 意见书与台账导出（PDF/DOCX 通用，含合同类型 meta）
 ├─ data/

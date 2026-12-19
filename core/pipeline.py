@@ -5,8 +5,8 @@
 - PDF 通道（pdf / png / jpg …）：core.loader.load_document（文本层 / 本地 OCR）→ 证据 = 页码 + 坐标框；
   可另存批注版 PDF（core.annotate，不改原件，文首置顶摘要页）。
 - DOCX 通道（.docx）：core.loader_docx.load_docx（段落 / 表格 / 自动编号）→ 证据 = 段落号 + 字符区间
-  （Anchor kind="docx"，表格内段落带 block）；批注版 DOCX 由 T2 的 core.annotate_docx 接入
-  （当前导出：预审意见书 Markdown + 审查台账 CSV）。
+  （Anchor kind="docx"，表格内段落带 block）；批注版 DOCX 由 core.annotate_docx 输出
+  （Word 批注固定四行，锚到被命中句子；含意见书 Markdown + 台账 CSV）。
 
 本模块不 import streamlit / 不写界面状态，宿主后端或插件可直接调用：
     doc  = load_document(path)                              # 自动按扩展名分派
@@ -22,6 +22,7 @@ from typing import Dict, Iterable, List, Optional, Sequence
 
 from . import report as report_mod
 from .annotate import annotate_bytes
+from .annotate_docx import annotate_docx
 from .classify import ai_route, classify_document, llm_refine
 from .clause import parse_clauses
 from .engine import ST_FAIL, ST_MISSING, ST_NA, ST_PASS, ST_REVIEW, run_audit, summarize
@@ -164,6 +165,16 @@ def annotate_pdf_file(path: str, result: Dict[str, object], *,
     return {"data": data, "stat": stat, "error": None, "kind": CHANNEL_PDF}
 
 
-def annotate_docx_file(path: str, result: Dict[str, object], **kwargs) -> Dict[str, object]:
-    """DOCX 批注版入口占位：T2 实现 core.annotate_docx 后在此接入（当前明确报未实现）。"""
-    raise NotImplementedError("批注版 DOCX 由 T2（core.annotate_docx）接入；当前请导出意见书 Markdown 与台账 CSV。")
+def annotate_docx_file(path: str, result: Dict[str, object], *,
+                       statuses: Iterable[str] = (ST_FAIL, ST_MISSING),
+                       include_passed: bool = False) -> Dict[str, object]:
+    """DOCX 通道专用：输出批注版 DOCX 字节流 + 统计（原件不改）。PDF 通道调用会报错。
+
+    批注固定四行（【高风险·CID】/结论/依据/建议），锚到命中句子（表格内段落同样可锚）；
+    默认只批注「不合规 + 疑似缺失」；未锚定项不写批注，计入 stat["n_unresolved"]。
+    """
+    if detect_channel(path) != CHANNEL_DOCX or result.get("channel") != CHANNEL_DOCX:
+        raise ValueError("批注版 DOCX 仅适用于 Word（DOCX）通道；批注版 PDF 由 annotate_pdf_file 提供。")
+    sts = tuple(statuses) + ((ST_PASS,) if include_passed else ())
+    data, stat = annotate_docx(path, result["findings"], statuses=sts)
+    return {"data": data, "stat": stat, "error": None, "kind": CHANNEL_DOCX}

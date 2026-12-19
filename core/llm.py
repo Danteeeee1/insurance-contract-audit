@@ -1,48 +1,126 @@
-"""DeepSeek 大模型客户端（可选能力）。
+"""OpenAI 兼容大模型客户端（第四步 T4' 升级；旧构造与调用签名保持兼容）。
 
 设计原则：
 1. 规则引擎优先。数值型、关键词型判断不经过模型，离线可用、结果可复现。
 2. 模型只做"语义判断"与"措辞"，且必须返回结构化 JSON；
-3. 模型不得自行引用法条 —— 依据由要点包固定注入，避免条号编造。
+3. 模型不得自行引用法条 —— 依据由要点包固定注入，避免条号编造；
+4. 传输层委托给 core.llm_router.LLMRouter（多 provider / 重试 / fallback / json_mode 降级 /
+   缓存 / 并发 / 预算 / LLM_MOCK=1），本模块保留领域 prompt、schema 校验与引文回验。
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
-from typing import Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
-DEFAULT_BASE = "https://api.deepseek.com"
-DEFAULT_MODEL = "deepseek-chat"
+from .llm_router import (
+    DEFAULT_BASE,
+    DEFAULT_MODEL,
+    TASK_MAX_TOKENS,
+    ChatOutcome,
+    LLMRouter,
+    build_router,
+    loose_text,
+    normalize_endpoint,
+    parse_json_loose,
+    quote_in_text,
+)
+
+
+def _schema_items(p: Any) -> bool:
+    return (isinstance(p, dict) and isinstance(p.get("items"), list)
+            and all(isinstance(x, dict) for x in p.get("items") or []))
 
 
 class LLMClient:
+    """兼容旧构造：LLMClient(api_key=, base_url=, model=, timeout=)；
+    新增：LLMClient.from_config(llm_cfg) / LLMClient(config=llm_cfg, provider="bank_llm")。
+    """
+
     def __init__(
         self,
         api_key: str = "",
         base_url: str = DEFAULT_BASE,
         model: str = DEFAULT_MODEL,
         timeout: int = 90,
+        config: Optional[Dict[str, Any]] = None,
+        provider: Optional[str] = None,
     ):
-        self.api_key = (api_key or "").strip()
-        self.base_url = (base_url or DEFAULT_BASE).rstrip("/")
-        self.model = model or DEFAULT_MODEL
-        self.timeout = timeout
-        self.last_error: Optional[str] = None
+        if config is not None:
+            cfg: Dict[str, Any] = dict(config or {})
+            has_providers = isinstance(cfg.get("providers"), list) and bool(cfg.get("providers"))
+            if not has_providers:
+                if api_key:
+                    cfg["api_key"] = api_key
+                if base_url and (base_url != DEFAULT_BASE or not cfg.get("base_url")):
+                    cfg["base_url"] = base_url
+                if model and (model != DEFAULT_MODEL or not cfg.get("model")):
+                    cfg["model"] = model
+                if cfg.get("timeout") is None:
+                    cfg["timeout"] = timeout
+            self.router: LLMRouter = build_router(cfg, provider=provider)
+        else:
+            cfg = {
+                "providers": [{
+                    "name": provider or "default",
+                    "base_url": base_url,
+                    "model": model,
+                    "api_key": api_key,
+                    "timeout": timeout,
+                    "tasks": ["judge", "anchor", "recheck"],
+                }],
+            }
+            # 直接构造：显式参数优先；仍允许 LLM_MOCK=1 覆盖
+            self.router = build_router(cfg, provider=provider, respect_env=False)
 
+        p = self.router.primary_provider()
+        self.api_key = p.api_key if p is not None else ""
+        self.base_url = p.base_url if p is not None else ""
+        self.model = p.model if p is not None else ""
+        self.timeout = p.timeout if p is not None else float(timeout)
+        self.last_error: Optional[str] = None
+        self.last_provider: str = ""
+        self.last_usage: Optional[Dict[str, Any]] = None
+        self.last_cached: bool = False
+        self.last_attempts: int = 0
+
+    @classmethod
+    def from_config(cls, llm_cfg: Optional[Dict[str, Any]] = None, *,
+                    provider: Optional[str] = None, timeout: int = 90) -> "LLMClient":
+        """按配置段构建（支持多 provider、LLM_* env 优先、LLM_MOCK=1）。"""
+        return cls(config=llm_cfg or {}, provider=provider, timeout=timeout)
+
+    # ------------------------------------------------------------------ 状态/探测
     @property
     def enabled(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.router.usable)
+
+    def identity(self) -> str:
+        """用于界面缓存 key：所有已配置 provider 的 name|endpoint|model。"""
+        parts = [p.identity() for p in self.router.providers if p.configured]
+        return "+".join(parts) if parts else "none"
+
+    def providers_info(self) -> List[Dict[str, Any]]:
+        return self.router.providers_info()
+
+    def begin_run(self, seconds: Optional[float] = None) -> None:
+        """开始一份合同的整体预算计时（默认 180s）。"""
+        self.router.begin_run(seconds)
+
+    def reset_runtime(self) -> None:
+        self.router.reset_runtime()
 
     def test_connection(self, timeout: float = 15.0) -> Dict:
         """测试 API 连接（最小请求）：验证 Base URL、API Key 与模型名是否可用。
 
         返回 {ok, latency_ms, message, status, model, endpoint}；不发送任何业务/合同数据，max_tokens=5。
-        供界面「测试 API 连接」按钮及部署前自检调用；错误信息按 HTTP 状态码给出可读提示。
+        供界面「测试 API 连接」按钮、tools/llm_smoke.py 及部署前自检调用。
         """
-        endpoint = f"{self.base_url}/chat/completions"
+        endpoint = normalize_endpoint(self.base_url)
         t0 = time.perf_counter()
 
         def _fail(msg: str, status: Optional[int] = None) -> Dict:
@@ -50,7 +128,7 @@ class LLMClient:
                     "message": msg, "status": status, "model": self.model, "endpoint": endpoint}
 
         if not self.enabled:
-            return _fail("未配置 API Key")
+            return _fail(self.router._no_provider_error("judge") if self.router.providers else "未配置 API Key")
         payload = {
             "model": self.model,
             "messages": [{"role": "user", "content": "请只回复：OK"}],
@@ -95,86 +173,120 @@ class LLMClient:
                 detail = str(j.get("message") or "")
         except Exception:
             detail = (resp.text or "")
-        detail = re.sub(r"\s+", " ", str(detail)).strip()[:200]
+        detail = re.sub(r"\s+", " ", str(detail)).strip()
+        if self.api_key:
+            detail = detail.replace(self.api_key, "***")
+        detail = detail[:200]
         hints = {
             401: "API Key 无效或未授权，请检查 Key 是否正确/已过期",
             402: "账户余额不足或额度受限，请充值或更换 Key",
             403: "无权访问该模型或接口，请检查账号权限",
-            404: "接口或模型不存在，请检查 Base URL（官方为 https://api.deepseek.com）与模型名",
+            404: "接口或模型不存在，请检查 Base URL 与模型名",
             429: "请求过于频繁或额度受限，请稍后重试",
         }
         hint = hints.get(resp.status_code, "请求失败，请检查 Base URL 与模型名")
         return _fail(f"HTTP {resp.status_code}：{hint}" + (f"（{detail}）" if detail else ""), resp.status_code)
 
+    # ------------------------------------------------------------------ 传输封装
     def _chat(self, system: str, user: str, json_mode: bool = True,
-              timeout: Optional[float] = None) -> Optional[str]:
-        if not self.enabled:
-            self.last_error = "未配置 API Key"
+              timeout: Optional[float] = None, task: str = "default",
+              max_tokens: Optional[int] = None) -> Optional[str]:
+        """旧接口：返回原始回复文本（调用方自行解析 JSON）。"""
+        out = self.router.chat(
+            system, user, task=task, max_tokens=max_tokens or TASK_MAX_TOKENS.get(task, 1200),
+            json_mode=json_mode, timeout=timeout,
+            cache_validate=(lambda p: isinstance(p, (dict, list))) if json_mode else None,
+        )
+        self.last_provider = out.provider
+        self.last_usage = out.usage
+        self.last_cached = out.cached
+        self.last_attempts = out.attempts
+        if not out.ok:
+            self.last_error = out.error or "模型调用失败"
             return None
-        payload = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            "temperature": 0.1,
-            "max_tokens": 2000,
-            "stream": False,
-        }
-        if json_mode:
-            payload["response_format"] = {"type": "json_object"}
-        try:
-            resp = requests.post(
-                f"{self.base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-                timeout=timeout or self.timeout,
-            )
-            if resp.status_code != 200:
-                self.last_error = f"HTTP {resp.status_code}: {resp.text[:200]}"
-                return None
-            data = resp.json()
-            return data["choices"][0]["message"]["content"]
-        except Exception as exc:
-            self.last_error = f"{type(exc).__name__}: {exc}"
+        self.last_error = None
+        return out.content
+
+    def _call_json(
+        self,
+        system: str,
+        user: str,
+        *,
+        task: str,
+        max_tokens: Optional[int] = None,
+        timeout: Optional[float] = None,
+        json_mode: bool = True,
+        schema: Optional[Callable[[Any], bool]] = None,
+        accept: Optional[Callable[[Any], bool]] = None,
+        cache_check: Optional[Callable[[Any], bool]] = None,
+    ) -> Any:
+        """统一 JSON 调用：router 负责传输/容错/缓存，client 负责 schema 与引文回验。"""
+
+        def _validator(parsed: Any) -> bool:
+            if cache_check is not None:
+                return bool(cache_check(parsed))
+            if accept is not None:
+                return bool(accept(parsed))
+            if schema is not None:
+                return bool(schema(parsed))
+            return isinstance(parsed, (dict, list))
+
+        out = self.router.chat(
+            system, user, task=task, max_tokens=max_tokens or TASK_MAX_TOKENS.get(task, 1200),
+            json_mode=json_mode, timeout=timeout, cache_validate=_validator,
+        )
+        self.last_provider = out.provider
+        self.last_usage = out.usage
+        self.last_cached = out.cached
+        self.last_attempts = out.attempts
+        if not out.ok:
+            self.last_error = out.error or "模型调用失败"
             return None
+        parsed = out.parsed
+        if schema is not None and not schema(parsed):
+            self.last_error = "模型输出结构不符合任务 schema"
+            return None
+        if accept is not None and not accept(parsed):
+            self.last_error = "模型引文未通过原文回验"
+            return None
+        self.last_error = None
+        return parsed
 
     @staticmethod
     def _parse_json(text: Optional[str]):
-        if not text:
-            return None
-        text = text.strip()
-        text = re.sub(r"^```(?:json)?|```$", "", text, flags=re.MULTILINE).strip()
-        try:
-            return json.loads(text)
-        except Exception:
-            pass
-        m = re.search(r"\{[\s\S]*\}|\[[\s\S]*\]", text)
-        if m:
-            try:
-                return json.loads(m.group(0))
-            except Exception:
-                return None
-        return None
+        return parse_json_loose(text)
 
-    # ------------------------------------------------------------------
+    # ------------------------------------------------------------------ 任务方法
     def classify_contract(self, system: str, user: str) -> Optional[Dict]:
         """低置信合同类型复核（core.classify.llm_refine 调用；单次、8 秒超时）。"""
-        return self._parse_json(self._chat(system, user, json_mode=True, timeout=8))
+        def _ok(p: Any) -> bool:
+            return isinstance(p, dict) and "primary" in p and isinstance(p.get("additional") or [], list)
+
+        return self._call_json(system, user, task="classify_contract", max_tokens=300,
+                               timeout=8, schema=_ok)
 
     def route_packs(self, system: str, user: str) -> Optional[Dict]:
-        """AI 参与选包与适用性判断（core.classify.ai_route 调用；单次，45 秒超时）。
+        """AI 参与选包与适用性判断（core.classify.ai_route 调用；单次，45 秒超时）。"""
+        def _ok(p: Any) -> bool:
+            return (isinstance(p, dict) and "gate" in p and isinstance(p.get("packs"), list))
 
-        返回 {gate, domain, packs, skip_checkpoints, reason, evidence}；校验与融合由调用方完成。
-        """
-        return self._parse_json(self._chat(system, user, json_mode=True, timeout=45))
+        return self._call_json(system, user, task="route_packs", max_tokens=1200,
+                               timeout=45, schema=_ok)
 
     def review_findings(self, system: str, user: str) -> Optional[Dict]:
-        """规则结论复核（core.engine._ai_review_rule_findings 调用；返回 {items:[...]}）。"""
-        return self._parse_json(self._chat(system, user, json_mode=True, timeout=90))
+        """规则结论复核 / 通过项反查 / 人工项预审（返回 {items:[...]}）。"""
+        def _quote_ok(p: Any) -> bool:
+            if not _schema_items(p):
+                return False
+            allowed = str(user or "")
+            for it in p.get("items") or []:
+                q = it.get("quote")
+                if isinstance(q, str) and q.strip() and not quote_in_text(q, allowed):
+                    return False
+            return True
+
+        return self._call_json(system, user, task="review_findings", max_tokens=1600,
+                               timeout=90, schema=_schema_items, cache_check=_quote_ok)
 
     def judge(self, checkpoint: dict, context: str, doc_name: str) -> Optional[Dict]:
         """对单个要点做语义判定。返回 {verdict, reason, evidence:[原文片段], suggestion}"""
@@ -204,7 +316,31 @@ class LLMClient:
             f"【依据（仅供理解，不要引用）】\n{basis_txt or '（无）'}\n\n"
             f"【条款原文】\n{context}\n\n请输出 JSON。"
         )
-        return self._parse_json(self._chat(system, user))
+
+        def _schema(p: Any) -> bool:
+            if not isinstance(p, dict):
+                return False
+            v = str(p.get("verdict") or "").strip()
+            if v not in ("不合规", "合规", "需人工确认"):
+                return False
+            ev = p.get("evidence")
+            return isinstance(ev, list) and all(isinstance(x, str) for x in ev)
+
+        def _accept(p: Any) -> bool:
+            if not _schema(p):
+                return False
+            ev = [x.strip() for x in p.get("evidence") or [] if isinstance(x, str) and x.strip()]
+            valid = [x for x in ev if quote_in_text(x, context)]
+            if ev and len(valid) < len(ev):
+                return False  # 引文回验失败：只要含编造/无法定位引文即不采信（不改写，保证重复校验一致）
+            p["evidence"] = valid
+            v = str(p.get("verdict") or "").strip()
+            if v in ("不合规", "合规"):
+                return bool(valid)
+            return True
+
+        return self._call_json(system, user, task="judge", max_tokens=TASK_MAX_TOKENS["judge"],
+                               schema=_schema, accept=_accept, cache_check=_accept)
 
     def find_anchor(self, checkpoint: dict, context: str, doc_name: str) -> Optional[Dict]:
         """规则类/语义类要点没有可定位锚点时，让模型在候选条款中挑出最相关的原文。"""
@@ -222,7 +358,20 @@ class LLMClient:
             f"【标准要求】{re.sub(chr(10), ' ', checkpoint.get('requirement', ''))[:300]}\n"
             f"【候选条款原文】\n{context}\n\n请输出 JSON。"
         )
-        return self._parse_json(self._chat(system, user))
+
+        def _schema(p: Any) -> bool:
+            return isinstance(p, dict) and isinstance(p.get("quotes"), list)
+
+        def _accept(p: Any) -> bool:
+            if not _schema(p):
+                return False
+            qs = [str(x).strip() for x in p.get("quotes") or [] if isinstance(x, str) and str(x).strip()]
+            valid = [x for x in qs if quote_in_text(x, context)]
+            p["quotes"] = valid
+            return bool(valid) or not qs
+
+        return self._call_json(system, user, task="find_anchor", max_tokens=TASK_MAX_TOKENS["anchor"],
+                               schema=_schema, accept=_accept, cache_check=_accept)
 
     def recheck(self, checkpoint: dict, context: str, doc_name: str,
                 missing_desc: str = "", want_value: bool = False) -> Optional[Dict]:
@@ -250,7 +399,28 @@ class LLMClient:
             f"【规则引擎说明】{missing_desc[:200]}\n"
             f"【条款原文】\n{context}\n\n请输出 JSON。"
         )
-        return self._parse_json(self._chat(system, user))
+
+        def _schema(p: Any) -> bool:
+            if not isinstance(p, dict):
+                return False
+            if p.get("exists") not in (True, False, None):
+                return False
+            v = p.get("value")
+            return v is None or isinstance(v, (int, float))
+
+        def _accept(p: Any) -> bool:
+            if not _schema(p):
+                return False
+            q = str(p.get("quote") or "").strip()
+            if q and not quote_in_text(q, context):
+                p["quote"] = ""
+                q = ""
+            if p.get("exists") is True and not q:
+                return False
+            return True
+
+        return self._call_json(system, user, task="recheck", max_tokens=TASK_MAX_TOKENS["recheck"],
+                               schema=_schema, accept=_accept, cache_check=_accept)
 
     def compare_claims(self, claims: List[str], context: str, doc_name: str) -> Optional[Dict]:
         """销售口径核查：把业务员的话术与条款逐条比对，四分类。"""
@@ -270,4 +440,33 @@ class LLMClient:
         user = (
             f"【合同名称】{doc_name}\n【业务员主张】\n{claim_txt}\n\n【条款原文】\n{context}\n\n请输出 JSON。"
         )
-        return self._parse_json(self._chat(system, user, json_mode=True))
+
+        def _schema(p: Any) -> bool:
+            if not _schema_items(p):
+                return False
+            for it in p.get("items") or []:
+                if not isinstance(it.get("category"), str):
+                    return False
+            return True
+
+        def _quote_ok(p: Any) -> bool:
+            if not _schema(p):
+                return False
+            for it in p.get("items") or []:
+                q = it.get("quote")
+                if isinstance(q, str) and q.strip() and not quote_in_text(q, context):
+                    return False
+            return True
+
+        def _accept(p: Any) -> bool:
+            if not _schema(p):
+                return False
+            for it in p.get("items") or []:
+                q = it.get("quote")
+                if isinstance(q, str) and q.strip() and not quote_in_text(q, context):
+                    it["quote"] = ""
+            return True
+
+        return self._call_json(system, user, task="compare_claims",
+                               max_tokens=TASK_MAX_TOKENS["compare_claims"],
+                               schema=_schema, accept=_accept, cache_check=_quote_ok)

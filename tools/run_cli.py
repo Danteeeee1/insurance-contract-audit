@@ -5,10 +5,10 @@
   python tools/run_cli.py 合同.pdf --packs common,critical_illness --no-llm
   python tools/run_cli.py 合同.pdf --packs common,medical --out out/
   python tools/run_cli.py 合同.pdf --force-ocr --dpi 300
-  python tools/run_cli.py 合同.pdf --annotate          # 额外输出带批注的 PDF 副本（仅 PDF / 图片通道）
+  python tools/run_cli.py 合同.pdf --annotate          # 额外输出批注版 PDF 副本（原件不改）
   python tools/run_cli.py 合同.pdf --annotate-dir out/批注 --no-annot-summary
-  python tools/run_cli.py 合同.docx --auto --no-llm    # Word 合同：自动选包（意见书 MD + 台账 CSV）
-  python tools/run_cli.py 合同.pdf --auto --ai-select --ai-review   # AI 参与选包 + AI 复核规则结论（需 API Key）
+  python tools/run_cli.py 合同.docx --auto --no-llm --annotate   # Word 合同：自动选包 + 批注版 DOCX（意见书 MD + 台账 CSV + 批注 DOCX）
+  python tools/run_cli.py 合同.pdf --auto --ai-select --ai-review   # AI 参与选包 + AI 复核规则结论（需 API Key 或 LLM_MOCK=1）
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def main():
                     help="确认 AI 跳过红线/高等级要点（默认仅跳过中/提示级；红线/高由规则重新判定）")
     ap.add_argument("--out", default="out")
     ap.add_argument("--annotate", action="store_true",
-                    help="额外输出带批注的 PDF 副本（原件不改）")
+                    help="额外输出批注版副本（PDF→批注版 PDF；DOCX→批注版 DOCX；原件不改）")
     ap.add_argument("--annotate-dir", default="",
                     help="批注版输出目录，默认与 --out 相同")
     ap.add_argument("--no-annot-summary", action="store_true",
@@ -72,11 +72,10 @@ def main():
             import yaml
             with open(cfg_path, "r", encoding="utf-8") as f:
                 llm_cfg = (yaml.safe_load(f) or {}).get("llm") or {}
-        api_key = os.environ.get("DEEPSEEK_API_KEY") or llm_cfg.get("api_key", "")
-        if api_key:
-            llm = LLMClient(api_key=api_key,
-                            base_url=llm_cfg.get("base_url") or "https://api.deepseek.com",
-                            model=llm_cfg.get("model") or "deepseek-chat")
+        # 支持多 provider / env 优先（LLM_API_KEY 等）/ LLM_MOCK=1 / 旧单段 llm 配置
+        llm = LLMClient.from_config(llm_cfg)
+        if not llm.enabled:
+            llm = None
 
     skip_map = {}
     if args.auto:
@@ -164,7 +163,21 @@ def main():
 
     annot_path = ""
     if (args.annotate or args.annotate_dir) and doc.kind == "docx":
-        print("[批注] 批注版 PDF 仅适用于 PDF / 图片通道；DOCX 批注版由 T2（core.annotate_docx）接入，已跳过批注输出。")
+        from core.annotate_docx import annotate_docx
+        from core.engine import ST_FAIL, ST_MISSING, ST_PASS, ST_REVIEW
+        if args.annotate_all:
+            sts = (ST_FAIL, ST_MISSING, ST_REVIEW, ST_PASS)
+        elif args.annotate_review:
+            sts = (ST_FAIL, ST_MISSING, ST_REVIEW)
+        else:
+            sts = (ST_FAIL, ST_MISSING)
+        adir = args.annotate_dir or args.out
+        os.makedirs(adir, exist_ok=True)
+        annot_path = os.path.join(adir, f"{stem}_批注版.docx")
+        _data, stat = annotate_docx(args.file, findings, out_path=annot_path, statuses=sts)
+        meta["annotated"] = "是"
+        print(f"[批注] 批注版 DOCX：{stat['n_comment']} 条批注（可锚定命中 "
+              f"{stat['n_anchored']}/{stat['n_finding']} 项，未锚定 {stat['n_unresolved']} 项）→ {annot_path}")
     elif args.annotate or args.annotate_dir:
         from core.engine import ST_FAIL, ST_MISSING, ST_PASS, ST_REVIEW
         if args.annotate_all:

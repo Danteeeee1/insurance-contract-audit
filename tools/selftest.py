@@ -776,12 +776,13 @@ else:
         except ValueError:
             _t_raised = True
         check(_t_raised, "DOCX 结果调用 annotate_pdf_file 被拒绝（批注版 PDF 仅限 PDF / 图片通道）")
-        _t_ni = False
+        _t_an_ok = False
         try:
-            _pipeline.annotate_docx_file(_t_r["path"], _t_r)
-        except NotImplementedError:
-            _t_ni = True
-        check(_t_ni, "annotate_docx_file 明确报未实现（T2 接入占位）")
+            _t_an = _pipeline.annotate_docx_file(_t_r["path"], _t_r)
+            _t_an_ok = bool(_t_an.get("data") and _t_an.get("stat", {}).get("n_comment", 0) >= 1)
+        except Exception:
+            _t_an_ok = False
+        check(_t_an_ok, "annotate_docx_file：DOCX 结果可生成批注版（返回字节+统计，原件不动）")
         check("Word 文档（DOCX）" in _t_r["md"] and "段落 270·第十五条" in _t_r["md"]
               and "页数：—" in _t_r["md"],
               "DOCX 意见书：形态为 Word 文档、锚点写作“段落 N·条款”、不显示页码")
@@ -1347,6 +1348,255 @@ try:
           "run_audit_file(progress=...)：OCR 进度回调透传给 load_document")
 finally:
     _shutil16.rmtree(_tmp16, ignore_errors=True)
+
+# ============================================================================
+print("[用例 17] T4' OpenAI 兼容路由：归一化/缓存/重试/fallback/降级/引文回验/无Key/LLM_MOCK")
+import json as _json17
+import shutil as _shutil17
+import tempfile as _temp17
+import urllib.request as _urllib17
+
+from tools.mock_openai_server import start_mock_server as _start_mock17
+from core.llm import LLMClient as _LLM17
+from core.llm_router import normalize_endpoint as _normep17
+
+_env17 = {}
+for _k in ("LLM_BASE_URL", "LLM_API_KEY", "LLM_MODEL", "LLM_MOCK", "LLM_MOCK_URL",
+           "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL"):
+    if _k in os.environ:
+        _env17[_k] = os.environ.pop(_k)
+_h17a = _start_mock17(0)
+_h17b = _start_mock17(0)
+_tmp17 = _temp17.mkdtemp(prefix="ia_t4_")
+try:
+    check(_normep17("http://h") == "http://h/chat/completions"
+          and _normep17("http://h/v1") == "http://h/v1/chat/completions"
+          and _normep17("http://h/v1/chat/completions") == "http://h/v1/chat/completions",
+          "Base URL 三种写法归一化到 /chat/completions")
+    _cp17 = {"cid": "SMOKE-1", "title": "保险期间应明确载明", "requirement": "应明确约定保险期间。",
+             "_basis": [], "_domain": "保险"}
+    _ctx17 = "第一条 保险期间\n本合同的保险期间为一年，自本合同生效之日起计算。"
+
+    def _mk17(model="mock-model", cache=False, provs=None, active="p1", fallback=""):
+        cfg = {"providers": provs or [{
+                    "name": "p1", "base_url": _h17a.base_url, "model": model,
+                    "api_key": "key-123456", "timeout": 5, "tasks": ["judge", "anchor", "recheck"],
+                    "compat": {"json_mode": "auto"}}],
+               "active": active, "fallback": fallback,
+               "retry": {"max": 2, "backoff": 1.5, "backoff_sec": 0.01},
+               "cache": {"enabled": cache, "dir": _tmp17}}
+        c = _LLM17.from_config(cfg)
+        c.router.backoff_base = 0.0
+        return c
+
+    _h17a.reset()
+    _c17 = _mk17()
+    _r17 = _c17.judge(_cp17, _ctx17, "公开样例.docx")
+    check(isinstance(_r17, dict) and _r17.get("verdict") in ("合规", "不合规", "需人工确认")
+          and _r17.get("evidence") and all(q in _ctx17 for q in _r17["evidence"])
+          and _c17.last_provider == "p1" and _h17a.stats()["requests"] == 1,
+          "mock 正常调用：schema/引文回验通过，provider=p1，计数 1")
+
+    _h17a.reset()
+    _c17c = _mk17(cache=True)
+    _rc1 = _c17c.judge(_cp17, _ctx17, "公开样例.docx")
+    _rc2 = _c17c.judge(_cp17, _ctx17, "公开样例.docx")
+    _cached_second = _c17c.last_cached
+    _req_cached = _h17a.stats()["requests"]
+    _c17c.judge(dict(_cp17, title="另一要点"), _ctx17, "公开样例.docx")
+    _req_changed_prompt = _h17a.stats()["requests"]
+    _c17m = _mk17(model="mock-model-v2", cache=True)
+    _c17m.judge(_cp17, _ctx17, "公开样例.docx")
+    _req_changed_model = _h17a.stats()["requests"]
+    check(_rc1 == _rc2 and _cached_second and _req_cached == 1
+          and _req_changed_prompt == 2 and _req_changed_model == 3,
+          f"缓存：同输入命中不增 HTTP 计数；改要点/改模型名命中新 key（{_req_cached}→{_req_changed_prompt}→{_req_changed_model}）")
+
+    _h17a.reset()
+    _h17a.set_faults(fail_next=1, status=500)
+    _c17r = _mk17()
+    _rr17 = _c17r.judge(_cp17, _ctx17, "t")
+    check(bool(_rr17) and _h17a.stats()["requests"] == 2 and _c17r.last_attempts == 2,
+          f"500 重试：重试 1 次成功（请求 {_h17a.stats()['requests']} 次）")
+
+    _h17a.reset()
+    _h17b.reset()
+    _h17a.set_faults(fail_next=10, status=500)
+    _c17f = _mk17(provs=[
+        {"name": "p1", "base_url": _h17a.base_url, "model": "m1", "api_key": "key-111111", "timeout": 5},
+        {"name": "p2", "base_url": _h17b.base_url, "model": "m2", "api_key": "key-222222", "timeout": 5},
+    ], active="p1", fallback="p2")
+    _rf17 = _c17f.judge(_cp17, _ctx17, "t")
+    check(bool(_rf17) and _c17f.last_provider == "p2"
+          and _h17a.stats()["requests"] == 3 and _h17b.stats()["requests"] == 1,
+          f"fallback：主 provider 500 重试耗尽后切备用（p1={_h17a.stats()['requests']} 次，p2={_h17b.stats()['requests']} 次）")
+
+    _h17a.reset()
+    _h17a.set_faults(fail_next=1, status=401)
+    _c17u = _mk17()
+    _ru17 = _c17u.judge(_cp17, _ctx17, "t")
+    _ru17b = _c17u.judge(_cp17, _ctx17, "t")
+    check(_ru17 is None and _h17a.stats()["requests"] == 1
+          and not _c17u.router.primary_provider().available and _ru17b is None,
+          "401 不重试：provider 标不可用且后续调用直接跳过")
+
+    _h17a.reset()
+    _h17a.set_faults(reject_json_mode=True)
+    _c17j = _mk17()
+    _rj17 = _c17j.judge(_cp17, _ctx17, "t")
+    _p17j = _c17j.router.primary_provider()
+    check(bool(_rj17) and _h17a.stats()["requests"] == 2 and _p17j.json_mode_state == "off"
+          and _h17a.stats()["last"].get("response_format") is False,
+          "response_format 400 → 关闭该 provider json_mode 并立即重发成功")
+
+    _h17a.reset()
+    _h17a.set_faults(invalid_json_next=1)
+    _c17i = _mk17()
+    _ri17 = _c17i.judge(_cp17, _ctx17, "t")
+    check(bool(_ri17) and _h17a.stats()["requests"] == 2, "非法 JSON：纠错提示重试 1 次成功")
+    _h17a.reset()
+    _h17a.set_faults(invalid_json=True)
+    _c17i2 = _mk17()
+    _ri17b = _c17i2.judge(_cp17, _ctx17, "t")
+    check(_ri17b is None and _h17a.stats()["requests"] == 2 and "JSON" in (_c17i2.last_error or ""),
+          "非法 JSON 持续：重试 1 次后放弃（转人工确认）")
+
+    _h17a.reset()
+    _h17a.set_faults(truncate_next=1)
+    _c17t = _mk17()
+    _rt17 = _c17t.judge(_cp17, _ctx17, "t")
+    check(bool(_rt17) and _h17a.stats()["requests"] == 2, "finish_reason=length：不解析并重试 1 次成功")
+
+    _h17a.reset()
+    _h17a.set_faults(bad_quote_next=1)
+    _c17q = _mk17()
+    _rq17 = _c17q.judge(_cp17, _ctx17, "t")
+    check(_rq17 is None and _h17a.stats()["requests"] == 1 and "引文" in (_c17q.last_error or ""),
+          "引文回验失败：不重试、不采信（judge 返回 None）")
+
+    _h17a.reset()
+    with _urllib17.urlopen(f"http://127.0.0.1:{_h17a.port}/__stats", timeout=3) as _resp17:
+        _stats17 = _json17.loads(_resp17.read().decode("utf-8"))
+    check("requests" in _stats17 and "by_task" in _stats17, "mock /__stats 可读取计数")
+
+    _c17n = _LLM17.from_config({"providers": [{"name": "x", "base_url": _h17a.base_url,
+                                               "model": "m", "api_key": ""}]})
+    check(not _c17n.enabled and _c17n.judge(_cp17, _ctx17, "t") is None
+          and "API Key" in (_c17n.last_error or ""),
+          "无 API Key：enabled=False，judge 返回 None（引擎转需人工确认）")
+
+    os.environ["LLM_MOCK"] = "1"
+    os.environ["LLM_MOCK_URL"] = _h17a.base_url
+    _c17mock = _LLM17.from_config({"providers": [{"name": "x", "base_url": "http://127.0.0.1:1/v1",
+                                                  "model": "m", "api_key": "k"}]})
+    check(_c17mock.enabled and _c17mock.router.primary_provider().name == "mock"
+          and _c17mock.router.primary_provider().base_url == _h17a.base_url,
+          "LLM_MOCK=1：强制切到本地 mock（忽略原配置地址）")
+    os.environ.pop("LLM_MOCK", None)
+    os.environ.pop("LLM_MOCK_URL", None)
+
+    os.environ["LLM_API_KEY"] = "env-key-777777"
+    _c17env = _LLM17.from_config({"providers": [{"name": "p1", "base_url": _h17a.base_url,
+                                                 "model": "m", "api_key": "cfg-key-123456"}], "active": "p1"})
+    check(_c17env.router.primary_provider().api_key == "env-key-777777",
+          "env 优先：LLM_API_KEY 覆盖配置里的 api_key")
+    os.environ.pop("LLM_API_KEY", None)
+finally:
+    _h17a.stop()
+    _h17b.stop()
+    _shutil17.rmtree(_tmp17, ignore_errors=True)
+    for _k, _v in _env17.items():
+        os.environ[_k] = _v
+
+# ============================================================================
+print("[用例 18] T2 批注版 DOCX：回读批注数/四行格式/区间文本/表格锚点/防二次批注")
+import hashlib as _hash18
+import shutil as _shutil18
+import tempfile as _temp18
+
+from docx import Document as _DocxDoc18
+from core.annotate_docx import annotate_docx as _annot_docx18
+from core.annotate_docx import extract_comment_ranges as _rng18
+from core.annotate_docx import read_comments as _cmts18
+
+_t2_tmp = _temp18.mkdtemp(prefix="ia_t2_")
+try:
+    _s4_02p = os.path.join(SAMPLE, "step4", "docx", "S4-02_个人借款合同_已知问题版.docx")
+    _s4_cps = load_checkpoints([packs[f] for f in ("common.yaml", "bank_general.yaml", "bank_loan.yaml")], regs)
+    _s4_02 = _pipeline.run_audit_file(_s4_02p, _s4_cps, use_llm=False)
+    _md5_before = _hash18.md5(open(_s4_02p, "rb").read()).hexdigest()
+    _s4_02_sel = [f for f in _s4_02["findings"] if f.status in ("不合规", "疑似缺失")]
+    _s4_02_anchorable = sum(1 for f in _s4_02_sel if any(e.get("para_idx") is not None for e in f.evidence))
+    _an02 = _pipeline.annotate_docx_file(_s4_02p, _s4_02)
+    _data02 = _an02["data"]
+    _stat02 = _an02["stat"]
+    _cmts02 = _cmts18(_data02)
+    check(_stat02.get("kind") == "docx" and _stat02.get("n_comment") == _s4_02_anchorable == 3
+          and len(_cmts02) == 3 and _stat02.get("n_unresolved") == 0,
+          f"S4-02 批注数 == 可锚定命中数（{_stat02.get('n_comment')}/{_s4_02_anchorable}），回读 {len(_cmts02)} 条")
+    check(all(len(c["text"].split("\n")) == 4 for c in _cmts02)
+          and all(c["author"] == "预审助手" for c in _cmts02),
+          "批注固定四行且作者=预审助手")
+    _texts02 = [c["text"] for c in _cmts02]
+    check(all(any(h in t for t in _texts02)
+              for h in ("【高风险·BGEN-017】", "【红线风险·BGEN-023】", "【中风险·BGEN-025】")),
+          "批注标题含【高风险·BGEN-017】/【红线风险·BGEN-023】/【中风险·BGEN-025】样式")
+    _exp02 = []
+    for _f in _s4_02_sel:
+        _ev = next((e for e in _f.evidence if e.get("para_idx") is not None), None)
+        if _ev:
+            _exp02.append(_ev["text"][_ev["char_start"]:_ev["char_end"]])
+    _rng02 = _rng18(_data02)
+    check(len(_rng02) == 3 and sorted(_rng02.values()) == sorted(_exp02)
+          and set(_rng02.values()) == {"向亲友催收", "默认勾选", "有权直接扣划"},
+          f"批注覆盖区间文本 == 命中摘录（{sorted(_rng02.values())}）")
+    check(_hash18.md5(open(_s4_02p, "rb").read()).hexdigest() == _md5_before,
+          "原件 MD5 不变（只输出副本）")
+    _out02 = os.path.join(_t2_tmp, "S4-02_批注版.docx")
+    _data02b, _ = _annot_docx18(_s4_02p, _s4_02["findings"], out_path=_out02)
+    check(os.path.exists(_out02) and len(_cmts18(_out02)) == 3,
+          "annotate_docx(out_path=...)：落盘副本可回读")
+    _dbl02 = False
+    try:
+        _annot_docx18(_out02, _s4_02["findings"])
+    except ValueError:
+        _dbl02 = True
+    check(_dbl02, "防二次批注：已含批注的 DOCX 被拒绝（ValueError）")
+    _dup_name = os.path.join(_t2_tmp, "S4-02_批注版_重命名.docx")
+    _shutil18.copyfile(_s4_02p, _dup_name)
+    _dupn_ok = False
+    try:
+        _annot_docx18(_dup_name, _s4_02["findings"])
+    except ValueError:
+        _dupn_ok = True
+    check(_dupn_ok, "防二次批注：文件名含“批注版”被拒绝")
+    _wrong18 = False
+    try:
+        _pipeline.annotate_docx_file(os.path.join(SAMPLE, "sample_critical_illness_text.pdf"),
+                                     {"findings": [], "channel": "pdf"})
+    except ValueError:
+        _wrong18 = True
+    check(_wrong18, "annotate_docx_file 拒绝 PDF 通道（通道隔离）")
+
+    _s4_04p = os.path.join(SAMPLE, "step4", "docx", "S4-04_变体_表格与自动编号.docx")
+    _s4_04 = _pipeline.run_audit_file(_s4_04p, _s4_cps, use_llm=False)
+    _sts04 = ("不合规", "疑似缺失", "需人工确认")
+    _sel04 = [f for f in _s4_04["findings"] if f.status in _sts04]
+    _anch04 = sum(1 for f in _sel04 if any(e.get("para_idx") is not None for e in f.evidence))
+    _data04, _stat04 = _annot_docx18(_s4_04p, _s4_04["findings"], statuses=_sts04)
+    _rng04 = _rng18(_data04)
+    _cmts04 = _cmts18(_data04)
+    _tbl04 = next(((f, e) for f in _sel04 for e in f.evidence
+                   if e.get("block") and e.get("para_idx") is not None), None)
+    _tbl_exp04 = (_tbl04[1]["text"][_tbl04[1]["char_start"]:_tbl04[1]["char_end"]]) if _tbl04 else ""
+    _tbl_desc04 = (f"{_tbl04[0].cid}@{_tbl04[1].get('block')}「{_tbl_exp04}」") if _tbl04 else "无表格证据"
+    check(_stat04["n_comment"] == _anch04 == len(_cmts04) == len(_rng04) and _tbl04 is not None
+          and _tbl_exp04 in _rng04.values(),
+          f"S4-04 表格/自动编号：批注数 {_stat04['n_comment']} == 可锚定 {_anch04}，表格证据 {_tbl_desc04} 区间命中")
+    check(_stat04.get("n_unresolved", 0) == len(_stat04.get("unanchored_ids") or []),
+          f"S4-04 未锚定项单独计数（{_stat04.get('n_unresolved')} 项：{_stat04.get('unanchored_ids')}）")
+finally:
+    _shutil18.rmtree(_t2_tmp, ignore_errors=True)
 
 print()
 if fails:

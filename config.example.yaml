@@ -1,12 +1,40 @@
 # 复制为 config.yaml 后按需修改；config.yaml 已被 .gitignore 排除，不会提交
 # 也可不创建此文件：程序会以"仅规则引擎"模式运行（语义类要点转人工确认）
-# 或用环境变量覆盖 Key：设置 DEEPSEEK_API_KEY 即可，无需落盘
+# 环境变量优先：LLM_BASE_URL / LLM_API_KEY / LLM_MODEL（旧 DEEPSEEK_API_KEY 仍兼容）
+# 调试/演示无需外网：LLM_MOCK=1 强制走本地 mock（见 tools/mock_openai_server.py）
 
 llm:
-  api_key: ""                 # 填自己的 DeepSeek API Key
-  base_url: https://api.deepseek.com
-  model: deepseek-chat
   enabled: false              # 置 true 才启用大模型语义判定（会把相关条款片段发送到 API）
+  active: "bank_llm"          # 默认 provider（judge 任务）；其余任务按各自 tasks 路由
+  allow_cloud_default: false  # 未配置 base_url 时不私自回落到云端地址
+  fallback: ""                # 可选备用 provider 名称（主 provider 不可用/重试耗尽后使用）
+  providers:
+    - name: "bank_llm"
+      base_url: "http://<内网网关>/v1"     # OpenAI 兼容地址：可写 host、host/v1 或 host/v1/chat/completions
+      model: "<接口人给的模型名>"
+      api_key_env: "BANK_LLM_KEY"          # Key 从环境变量读取，不写进仓库/配置文件
+      timeout: 60
+      max_ctx: 32768
+      concurrency: 4
+      tasks: ["judge", "anchor", "recheck"]  # find_anchor→anchor、recheck 按 tasks 选 provider
+      compat:
+        json_mode: "auto"                  # auto：先带 response_format；400 提到 response_format 自动关闭并重发 1 次
+        temperature: true                  # false 时请求不带 temperature
+        max_tokens_field: "max_tokens"     # 可切换为 "max_completion_tokens"
+      headers: {}                          # 可选网关头
+      verify: true                         # 可填内网 CA 路径或 false（仅限可信内网）
+  retry: { max: 2, backoff: 1.5 }          # 429/5xx/超时/连接失败指数退避；401/403/404 不重试
+  cache:
+    enabled: true
+    dir: "out/llm_cache"                   # 仅缓存通过 schema + 引文回验的成功结果；换模型/改 prompt 自动失效
+  budget_sec: 180                          # 单份合同整体模型预算；到点后续调用转“需人工确认”
+
+# 旧版单段 llm 配置仍兼容（无 providers 时生效）：
+# llm:
+#   api_key: ""               # 也可用环境变量 LLM_API_KEY / DEEPSEEK_API_KEY
+#   base_url: https://api.deepseek.com
+#   model: deepseek-chat
+#   enabled: false
 
 ocr:
   dpi: 220                    # 扫描件渲染分辨率，越高越准、越慢

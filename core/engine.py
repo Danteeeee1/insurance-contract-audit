@@ -1896,6 +1896,11 @@ def run_audit(doc: Document, clauses: List[Clause], checkpoints: List[dict],
               skip_map: Optional[Dict[str, str]] = None) -> List[Finding]:
     ctx = Context(doc, clauses, llm, use_llm, skip_map=skip_map)
     active = bool(use_llm and llm and llm.enabled)
+    if active and hasattr(llm, "begin_run"):
+        try:
+            llm.begin_run()  # 单份合同整体预算（默认 180s）：到点后续调用快速失败→需人工确认
+        except Exception:
+            pass
     cp_by_id = {cp.get("id"): cp for cp in checkpoints}
     rule_cps = [cp for cp in checkpoints if (cp.get("method") or "") != "llm"]
     sem_cps = [cp for cp in checkpoints if (cp.get("method") or "") == "llm"]

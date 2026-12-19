@@ -31,6 +31,8 @@ python -m pip install -r requirements.txt   # 首次安装依赖
 python tools/check_env.py                   # 环境体检：逐项报告能否运行
 python tools/selftest.py                    # 回归自测：该抓的抓到、不该报的不报
 python tools/ocr_selftest.py                # OCR 健康自检：引擎调优/耗时/渲染上限/超时保护（约 30 秒）
+python tools/llm_smoke.py --mock            # OpenAI 格式端点三步冒烟（自启本地 mock，无需外网/Key）
+python tools/llm_smoke.py --provider deepseek  # 真实端点冒烟（连通 / JSON 能力 / 任务样例，不打印 Key）
 streamlit run app.py --server.port 9005     # → http://localhost:9005
 python tools/stop_server.py                 # 停止服务（--check 只看状态）
 ```
@@ -111,7 +113,7 @@ B 通道面对的是监管最高发的风险点：**隐瞒限制条件、夸大�
 顶部可切换**审查通道**，两通道的解析、锚点、导出各自独立，结果分开保存：
 
 - **PDF / 图片通道（批注版 PDF）**：PDF 文本层 / 扫描件 OCR → 页码+坐标框锚点 → 导出意见书(MD)、台账(CSV)与**批注版 PDF**；
-- **Word 文档通道（DOCX）**：段落/表格解析 + 自动编号还原 → `Anchor(para_idx, char_start..end, block)` 锚点（表格内段落带 `tbl:表序:行:列` 地址）→ 导出意见书(MD)与台账(CSV)（含「段落」列）；批注版 DOCX 待 T2 接入。
+- **Word 文档通道（DOCX）**：段落/表格解析 + 自动编号还原 → `Anchor(para_idx, char_start..end, block)` 锚点（表格内段落带 `tbl:表序:行:列` 地址）→ 导出意见书(MD)、台账(CSV)（含「段落」列）与**批注版 DOCX**（标准 Word 批注，固定四行 `【高风险·CID】/结论/依据/建议`，锚到命中句子，表内段落同样可锚，原件不改）。
 
 侧栏「大模型（可选）」提供五个开关：`启用语义审查`、`AI 参与选包与适用性判断`、`AI 复核规则结论（降低误报）`、`AI 反查规则通过项（降低漏报）`、`AI 预审需人工确认项`。后四个仅在启用大模型并填写 API Key 时生效（关闭大模型时自动禁用）；「自动识别」结果卡会显示 AI 选包是否调整、依据原文与跳过的要点（跳过清单可逐条取消，红线/高等级须确认后才生效），调整后须勾选人工确认才能开始审查。结果卡逐条展示「采纳 AI 建议 / 驳回建议」与「AI 跳过清单」，采纳后即时更新指标、意见书、台账与批注版。选包结果按「文件哈希 + 模型 + 提示词版本（`AI_ROUTE_VERSION`）」缓存。侧栏「模型参数」里可改 Base URL / 模型名，提供「保存到本机配置」与「测试 API 连接」：「测试 API 连接」用当前输入发一次最小请求（`max_tokens=5`，不发送合同内容），显示耗时与可读错误（401 Key 无效、402 余额不足、404 地址/模型不存在、超时等），不保存配置。
 
@@ -150,7 +152,7 @@ insurance_audit/
 ├─ app.py                     # Streamlit 界面（端口 9005）
 ├─ config.yaml                # 本机配置（API Key / OCR 默认值），勿提交
 ├─ core/
-│  ├─ pipeline.py             # 统一服务入口（不依赖 Streamlit，供命令行/界面/平台插件复用）：detect_channel / classify_file / run_audit_file / annotate_pdf_file / annotate_docx_file(占位)
+│  ├─ pipeline.py             # 统一服务入口（不依赖 Streamlit，供命令行/界面/平台插件复用）：detect_channel / classify_file / run_audit_file / annotate_pdf_file / annotate_docx_file
 │  ├─ anchor.py               # 冻结的锚点接口 Anchor：PDF 页码+bbox / DOCX 段落号+字符区间+表格地址，is_anchored
 │  ├─ loader.py               # PDF/图片/DOCX → 文本行，按扩展名分派；.doc 明确报错；OCR 渲染上限（3600px/12MP）、图片原像素 OCR、逐页进度与超时回退
 │  ├─ loader_docx.py          # DOCX 解析：段落/表格遍历、numbering.xml 自动编号还原、表内段落 block 地址
@@ -158,10 +160,12 @@ insurance_audit/
 │  ├─ clause.py               # 章—条切分，保留锚点（DOCX 无条款编号时回退为“全文”一条）
 │  ├─ classify.py             # 合同类型识别与要点包自动选择（车险/通用类合同规则）+ ai_route（AI 参与选包与适用性、跳过不适用要点）
 │  ├─ engine.py               # 规则引擎（6 种方法 + 中文数字归一 + 字体/居中显著提示 + applies_to 适用性）+ AI 复核 / 通过项反查 / 人工项预审
-│  ├─ llm.py                  # DeepSeek 语义判定 / 话术比对 / 选包复核 / 规则结论复核 / 通过项反查 / 人工项预审（结构化 JSON）
+│  ├─ llm_router.py           # OpenAI 兼容多 provider 适配层：endpoint 归一/重试退避/fallback/json_mode 降级/缓存/并发/180s 预算/LLM_MOCK=1
+│  ├─ llm.py                  # 领域 prompt + schema 与引文回验：语义判定 / 话术比对 / 选包复核 / 规则复核 / 反查 / 人工项预审（兼容旧构造）
 │  ├─ registry.py             # 要点包与法规库装载、依据解析
 │  ├─ report.py               # 意见书(MD) 与台账(CSV)（DOCX 证据定位为“段落 N·条款”）
-│  └─ annotate.py             # 批注版 PDF：原件副本上框选+便签+摘要页；默认只框问题项；防二次批注/摘要页剥离（仅 PDF / 图片通道）
+│  ├─ annotate.py             # 批注版 PDF：原件副本上框选+便签+摘要页；默认只框问题项；防二次批注/摘要页剥离（仅 PDF / 图片通道）
+│  └─ annotate_docx.py        # 批注版 DOCX（T2）：run 拆分 + Word 标准批注；固定四行；表内段落/自动编号偏移映射；防二次批注；范围回读
 ├─ data/
 │  ├─ regulations.yaml        # 法规依据库 131 条（保险 65 + 银行 66）
 │  ├─ checkpoints/*.yaml      # 12 个要点包 200 条（保险 8 包 110 + 银行 4 包 90，银行包为 schema v2）
@@ -170,8 +174,10 @@ insurance_audit/
 │  ├─ run_cli.py              # 命令行批处理（可集成到现有审查流程）
 │  ├─ check_env.py            # 环境体检：解释器/依赖/端口/资源逐项诊断
 │  ├─ stop_server.py          # 停止服务（先校验进程身份，避免误杀）
-│  ├─ selftest.py             # 回归自测（16 组用例 241 项断言：PDF 样例 + 6 份 DOCX 样例 + 锚点/管线/通道分离 + AI 增强/精度提升/API 连接测试 + OCR 防卡死，含 OCR 用例）
+│  ├─ selftest.py             # 回归自测（18 组用例 267 项断言：PDF 样例 + 6 份 DOCX 样例 + 锚点/管线/通道分离 + AI 增强/精度提升/API 连接测试 + OCR 防卡死 + T4' 路由 + T2 批注 DOCX，含 OCR 用例）
 │  ├─ ocr_selftest.py         # OCR 健康自检（真实引擎）：线程调优、单页耗时/CPU、渲染上限、图片原像素、超时短路、3 页进度
+│  ├─ mock_openai_server.py   # OpenAI 兼容 mock server（仅 127.0.0.1）：确定性 JSON + /__stats /__config 故障注入 /__reset
+│  ├─ llm_smoke.py            # OpenAI 端点三步冒烟（连通/JSON 能力/任务样例；--mock 自启 mock，不打印 Key）
 │  ├─ make_docx_samples.py    # 6 份合成 DOCX 样例工厂 + manifest.yaml 真值清单（--check 校验指纹与基线）
 │  ├─ gen_docs.py             # 由 YAML 生成法规依据索引 + 要点包清单（文档与系统同源）
 │  ├─ validate_packs.py       # 校验要点包：id 唯一 / basis 无断链 / method 合法 / v2 字段齐备
@@ -225,15 +231,16 @@ insurance_audit/
 1. **扫描件拿不到字体信息**，"免责条款是否加粗"只能转人工确认——这是有意设计，不猜。
 2. OCR 对天数、比例、金额可能识别错，重要结论请对照原件（界面可核对识别文本）。
 3. 语义类判定仍是概率性的，一律标置信度，无原文锚点自动降级。
-4. **Word 通道：读取/切分/审查已实现，批注回写（批注版 DOCX）尚未实现**。DOCX 通道可解析段落与表格、还原自动编号、按 `Anchor(para_idx, char_start..end, block)` 输出锚点证据，并导出意见书(MD)与台账(CSV)；批注版 DOCX 回写（python-docx 写 comment）为下一步 T2。PDF 侧批注版保持原有能力（框选命中条款 + 页边便签 + 摘要页，原件不改）。
+4. **Word 通道：读取/切分/审查与批注回写（批注版 DOCX）已实现（T2）**。DOCX 通道可解析段落与表格、还原自动编号、按 `Anchor(para_idx, char_start..end, block)` 输出锚点证据，并导出意见书(MD)、台账(CSV) 与批注版 DOCX：标准 Word 批注（`comments.xml`），每命中条固定四行（`【高风险·CID】`/结论/依据/建议），run 边界差分 + `add_comment` 锚到命中句子，表格内段落与自动编号前缀偏移均正确换算；未锚定项不写批注、单独计数；拒绝二次批注。PDF 侧批注版保持原有能力（框选命中条款 + 页边便签 + 摘要页，原件不改）。
 5. 销售端材料目前只支持**粘贴文本**（话术/聊天记录），录音转写、宣传页图片识别未接入。
 6. 要点包是能力天花板：200 条覆盖保险与银行合同常见红线，但远未穷尽，需法务/合规持续共建。
 7. **银行侧要点包为征询稿（v1.0.1）**：66 条法规已逐字核对，但 90 条银行要点尚未经行内法务评审，也还没有行内真实合同做回测。2026-12-18 用 7 份官网公示借款/担保合同跑规则基线，20 条“疑似缺失”全部是 5 类词表/口径误报（BGEN-002、BGEN-014、BLOAN-001、BLOAN-011、BGUA-003/009），且 `bank_loan` 套到保证合同上会多出 6 条误报 → 校准已按第四步 `v1.1` 的 T0' 落盘：`bank_general` / `bank_loan` / `bank_guarantee` 三包只调参数、不改条数，2026-12-19 判例评估后再次校准：`bank_general`、`bank_loan` 升至 v1.0.2（BGEN-014 限定借款/信用卡合同；BLOAN-001 补“购房担保借款”等产品名），`bank_creditcard` 升至 v1.0.1（BCC-004/018 未检出时附“可能在申请表/分期细则”提示），`bank_guarantee` 保持 v1.0.1；保险包 `common`/`accident`/`medical`/`property_liability` 升至 v0.2.1（中文数字、pattern 收紧、驾乘/保证续保豁免、财产险专属要点限定等）。
 8. **案例校准**：`docs/银行合同经典问题案例_10例.md` 已整理 10 个真实案例（6 司法 + 4 监管）并映射到要点 ID，反推 7 条 `v1.1` 候选（新增 3 + 加严 4，暂未改已推送的 90 条要点）；下一步接第 5 步评测集做对抗样例。
 9. **合同类型自动识别已落地（规则版 + 可选 AI 增强）**：`data/contract_types.yaml` + `core/classify.py`（两级分类：域 → 业务包、名称区优先、合同门控）+ 界面与命令行自动模式（`run_cli.py --auto`）；方案与 29 份素材预演见 `docs/合同类型识别与知识库自动选择方案_v1.0.md`（17/17 合同主类型命中、12/12 非合同被门控拦下，非盲测），预演脚本 `tools/type_signal_probe.py`。借款/担保真实样例已由 7 份公开合同补齐，阈值仍待更多真实合同校准。2026-12-19 起侧栏新增两个可选开关：`AI 参与选包与适用性判断`（`classify.ai_route`：纠正错选/多选/漏选，标出不适用要点，引文回验后采纳、调整须人工确认）与 `AI 复核规则结论`（对规则判出的不合规/疑似缺失逐条复核，仅可回验引文/数值才改判）。判例评估中车险多带财产包、借记卡章程/开户协议错选、分红险套万能/投连要点、雇主责任险套财产险要点、保证续保红线误报等情形已用真实模型验证可纠正；纯规则/关闭模型路径保持不变。2026-12-19 规则侧补齐：车险→auto（复合名称子串包含抑制）、借记卡章程/开户协议通用类处理、财产基本险补词、`highlight` 纳入字体/字号/居中信号并降级为需人工确认、跨包同框去重；AI 侧新增通过项反查、人工项预审与跳过清单审计（见第 11 条）。
-10. **第四步 DOCX 链路：T0' / T1 已完成，余下待做**：`docs/第四步工程MVP推进方案_v1.1.md` 是 12-18 新约束下的执行版（无行内合同/脱敏包 → 公开+合成样例；模型统一 OpenAI 格式 API；12/22 演示）。**已完成**：`core/anchor.py` 冻结接口、`core/loader_docx.py`（段落/表格遍历、自动编号还原、表内段落 block 地址，S4-02 解析+规则审查 0.3s）、6 份合成 DOCX 样例工厂 `tools/make_docx_samples.py` 与真值清单、统一管线 `core/pipeline.py`、双通道 UI 与 CLI、回归用例 11/12。**未做**：批注版 DOCX 回写（T2，`pipeline.annotate_docx_file` 已留占位）、`llm_router.py`/OpenAI 兼容与 mock server（T4'）、长文档分批（T3）、四导出与意见书 DOCX（T5）。
-11. **判例合同批注质量评估与 P0/P1 修复（2026-12-19）**：25 份判例原件评估发现 42 条误报（中文数字 9、选包 14、适用性 10、词表 6、红线/重复 3），另缺 1 份批注版、1 份二次批注。P0（规则侧，离线也生效）已全部修复：中文数字归一化与原文下标映射；`highlight` 字体/字号/居中信号与降级、跨包同框去重；规则选包修正；`applies_to` 运行时适用性矩阵与子类型豁免；词表/口径校准；防二次批注与摘要页剥离。P1 已做：AI 通过项反查、AI 预审人工项（界面采纳/驳回并刷新导出与批注版）、AI 跳过清单逐条可取消 + 红线/高等级需确认 + 选包缓存、批注默认只框问题项、相关锚点数字/泛词停用词、便签布局与文件名清理、补跑 `annuity/02` 批注版。回归：25 份原件 42/42 误报清零，剩 3 条不合规 + 31 条疑似缺失（33 条灰项尚待人工定性）；评估报告与补跑件见工作区 `判例条款批注质量评估/`。
-12. **OCR 防卡死（2026-12-19）**：自测定位到三类问题并修复——① onnxruntime 默认按 32 核开线程且自旋（单页首次 12.5s / 热 4.2s，CPU/墙钟 26x），现限 4 线程、关自旋（首次 5.9s / 热 2.5s，CPU/墙钟 3x）；② 图片文件按「像素当页面尺寸 + 200/220 DPI 重渲染」被放大 7.7 倍以上（827×1170 截图 15.9s，3000×4000 手机照片将达 92MP），现图片按原始像素 1:1 OCR（3.8s），并对所有页面加单边 3600px / 12MP 渲染上限；③ 无超时与进度（卡住即无限等待），现引擎初始化 45s、单页 60s 超时，超时后跳过后续页并退回文本层写说明，扫描件逐页回调进度，上传识别与审查复用同一份文档（3 页扫描件 12.3s，不再两次 OCR）。回归：自测新增用例 16（12 项），全套 **16 组 241 项通过**；`tools/ocr_selftest.py` 真实引擎自检全部通过（含 OCR 的完整自测亦通过）。
+10. **第四步 DOCX 链路：T0' / T1 / T4' / T2 已完成，余下待做**：`docs/第四步工程MVP推进方案_v1.1.md` 是 12-18 新约束下的执行版（无行内合同/脱敏包 → 公开+合成样例；模型统一 OpenAI 格式 API；12/22 演示）。**已完成**：`core/anchor.py` 冻结接口、`core/loader_docx.py`、6 份合成 DOCX 样例与 manifest、统一管线 `core/pipeline.py`、双通道 UI 与 CLI；**T4'（2026-12-20）**：`core/llm_router.py` 多 provider（active/fallback/tasks/compat/headers/verify）、env 优先与旧 DEEPSEEK_* 兼容、`/chat/completions` 归一化、指数退避重试、401/403/404 停用转 fallback、response_format 400 自动关闭 json_mode 重发、非法 JSON/截断各重试 1 次、sha1 缓存（仅 schema+引文通过）、provider 并发信号量、180s 预算、`LLM_MOCK=1`；`tools/mock_openai_server.py`（127.0.0.1，`/__stats` `/__config` `/__reset` 故障注入）、`tools/llm_smoke.py`（三步冒烟，mock 与真实端点均通过）；**T2（2026-12-20）**：`core/annotate_docx.py` 批注版 DOCX、`pipeline.annotate_docx_file`、UI/CLI 接入。**未做**：长文档分批（T3）、四导出与意见书 DOCX（T5）、T6 演示与文档化。
+   - **OpenAI 兼容配置**：`config.example.yaml` 已给出 `llm.providers/active/fallback/retry/cache/budget_sec` 结构；旧版单段 `llm.api_key/base_url/model` 继续可用；`LLM_MOCK=1 python tools/run_cli.py …` 或 `python tools/llm_smoke.py --mock` 可离线演示模型链路。
+11. **判例合同批注质量评估与 P0/P1 修复（2026-12-19）**：25 份判例原件评估发现 42 条误报（中文数字 9、选包 14、适用性 10、词表 6、红线/重复 3），另缺 1 份批注版、1 份二次批注。P0（规则侧，离线也生效）已全部修复：中文数字归一化与原文下标映射；`highlight` 字体/字号/居中信号与降级、跨包同框去重；规则选包修正；`applies_to` 运行时适用性矩阵与子类型豁免；词表/口径校准；防二次批注与摘要页剥离。P1 已做：AI 通过项反查、AI 预审人工项（界面采纳/驳回并刷新导出与批注版）、AI 跳过清单逐条可取消 + 红线/高等级需确认 + 选包缓存、批注默认只框问题项、相关锚点数字/泛词停用词、便签布局与文件名清理、补跑 `annuity/02` 批注版。回归：25 份原件 42/42 误报清零，剩 3 条不合规 + 31 条疑似缺失（33 条灰项尚待人工定性）；评估报告与补跑件见工作区 `判例条款批注质量评估/`。2026-12-20 T4'/T2 完成后自测增至 **18 组 267 项通过**。
+12. **OCR 防卡死（2026-12-19）**：自测定位到三类问题并修复——① onnxruntime 默认按 32 核开线程且自旋（单页首次 12.5s / 热 4.2s，CPU/墙钟 26x），现限 4 线程、关自旋（首次 5.9s / 热 2.5s，CPU/墙钟 3x）；② 图片文件按「像素当页面尺寸 + 200/220 DPI 重渲染」被放大 7.7 倍以上（827×1170 截图 15.9s，3000×4000 手机照片将达 92MP），现图片按原始像素 1:1 OCR（3.8s），并对所有页面加单边 3600px / 12MP 渲染上限；③ 无超时与进度（卡住即无限等待），现引擎初始化 45s、单页 60s 超时，超时后跳过后续页并退回文本层写说明，扫描件逐页回调进度，上传识别与审查复用同一份文档（3 页扫描件 12.3s，不再两次 OCR）。回归：自测新增用例 16（12 项）；2026-12-20 并入 T4'/T2 用例后全套 **18 组 267 项通过**；`tools/ocr_selftest.py` 真实引擎自检全部通过（含 OCR 的完整自测亦通过）。
 
 ## 八、下一步（按优先级）
 
