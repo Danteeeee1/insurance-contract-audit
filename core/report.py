@@ -104,6 +104,10 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
         "- 审查方式：规则引擎（离线可复现）"
         + ("；已启用大模型语义辅助" if meta.get("use_llm") == "是" else "；未启用大模型，语义类要点转人工确认")
     )
+    if meta.get("ai_review"):
+        L.append(f"- AI 复核规则结论：{meta['ai_review']}（仅采信可回验原文；详见各条“问题说明”）")
+    if meta.get("ai_skipped"):
+        L.append(f"- AI 判定不适用要点：{meta['ai_skipped']}")
     L.append("")
     L.append("> 本意见为**机器预审结论**，须经审查人员复核确认后方可作为正式意见使用；"
              "AI 意见不构成法律意见，不替代人工判断。")
@@ -152,7 +156,14 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
         L.append("| 编号 | 要点 | 原因 |")
         L.append("| --- | --- | --- |")
         for f in reviews:
-            L.append(f"| {f.cid} | {f.title} | {f.detail[:80]} |")
+            adv = ""
+            ai_adv = getattr(f, "ai_advice", None) or {}
+            if ai_adv.get("suggested_status"):
+                if getattr(f, "advice_applied", False):
+                    adv = f"；已采纳 AI 建议：{ai_adv['suggested_status']}"
+                else:
+                    adv = f"；AI 预审建议：{ai_adv['suggested_status']}（置信度 {float(ai_adv.get('confidence', 0)):.2f}）"
+            L.append(f"| {f.cid} | {f.title} | {f.detail[:100]}{adv} |")
         L.append("")
 
     passed = [f for f in findings if f.status == "通过"]

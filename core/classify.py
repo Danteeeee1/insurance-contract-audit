@@ -26,6 +26,7 @@ from .registry import DATA_DIR, PACK_DIR, list_packs
 
 TYPES_PATH = os.path.join(DATA_DIR, "contract_types.yaml")
 PROMPT_VERSION = "classify-v1"
+AI_ROUTE_VERSION = "ai-route-v1"
 
 _NORM_RE = re.compile(r"[\s\u3000\uf000-\uf0ff．.·•…⋯]+")
 _CFG_CACHE: Dict[tuple, dict] = {}
@@ -44,8 +45,10 @@ class ClassifyResult:
     evidence: dict = field(default_factory=dict)
     alternatives: List[dict] = field(default_factory=list)   # [{pack, score, source, reason}]
     gate_metrics: dict = field(default_factory=dict)
-    source: str = "rule"                    # rule | rule+llm | manual
+    source: str = "rule"                    # rule | rule+llm | rule+ai | manual
     needs_confirm: bool = False             # True = 低置信/追加包/非合同：须人工确认后才能审查
+    # AI 适用性判断：因产品形态/险种不适用而跳过的要点 [{id, reason, pack}]（仅 ai_route 填写）
+    skip_checkpoints: List[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -159,8 +162,16 @@ def _title_hits_in(text: str, cfg: dict) -> List[dict]:
                 "start": best[1],
                 "end": best[0],
             })
-    hits.sort(key=lambda h: (h["end"], h["start"]))
-    return hits
+    # 复合名称包含泛化词（如“机动车第三者责任保险”中含“责任保险”）：被更长名称命中完整包含的
+    # 短命中不再算独立命中，避免泛化类型（财产/责任险）借子串抢占主类型。
+    kept = [
+        h for h in hits
+        if not any(o is not h and o["pack"] != h["pack"]
+                   and o["start"] <= h["start"] and h["end"] <= o["end"]
+                   and (o["end"] - o["start"]) > (h["end"] - h["start"]) for o in hits)
+    ]
+    kept.sort(key=lambda h: (h["end"], h["start"]))
+    return kept
 
 
 def _title_hits(zone: str, cfg: dict) -> List[dict]:
@@ -249,6 +260,20 @@ def _classify_raw(text: str, zone_raw: str, cfg: dict) -> ClassifyResult:
 
     by_pid, order = _type_maps(cfg)
     dec = cfg.get("decision") or {}
+
+    # ---- L0 通用类合同（只带通用包）：借记卡章程、个人开户/综合服务/结算账户协议等。
+    # 这类文件不是信用卡领用合约，也不是借款/担保合同；按名称区关键词直接判域，不套业务包。
+    for dom_name, dcfg in (cfg.get("domains") or {}).items():
+        kw = next((k for k in (dcfg.get("general_only_keywords") or []) if k in zone), None)
+        if kw:
+            res.domain = dom_name
+            res.primary = ""
+            res.business_packs = []
+            res.confidence = "高"
+            res.needs_confirm = False
+            ev["rules"].append("D-05")
+            ev["notes"].append(f"名称区命中通用类合同特征「{kw}」：仅带{dom_name}通用包，不套业务包。")
+            return _finish(res, cfg)
 
     # ---- L1 判域
     hits = _title_hits(zone, cfg)
@@ -429,7 +454,11 @@ def classify_document(doc, cfg: Optional[dict] = None) -> ClassifyResult:
         cfg = cfg if cfg is not None else _get_cfg()
         if not cfg:
             return _degraded("contract_types.yaml 缺失或无法解析")
-        page1 = "".join(l.text for l in doc.lines if l.page == 1)
+        p1_lines = [l.text for l in doc.lines if l.page == 1]
+        if not "".join(p1_lines).strip() and doc.lines:
+            first = min(l.page for l in doc.lines if not l.is_toc) if any(not l.is_toc for l in doc.lines) else doc.lines[0].page
+            p1_lines = [l.text for l in doc.lines if l.page == first]
+        page1 = "".join(p1_lines)
         body_raw = "\n".join(l.text for l in doc.lines if not l.is_toc)
         return _classify_raw(body_raw, page1, cfg)
     except Exception as exc:  # 分类失败不能阻断主流程
@@ -636,6 +665,312 @@ def llm_refine(result: ClassifyResult, zone: str, llm, only_if: str = "低",
         return new
     except Exception:
         return result
+
+
+# ------------------------------------------------------------------ AI 参与选包与适用性判断（可选项）
+_CATALOG_CACHE: Dict[tuple, dict] = {}
+_LOOSE_RE = re.compile(r"[\s，。；：、,.;:!?！？\"'“”‘’（）()《》〈〉【】\[\]{}·—\-…~|/\\]+")
+
+
+def _loose_norm(s: str) -> str:
+    return _LOOSE_RE.sub("", _norm(s)).lower()
+
+
+def pack_catalog(cfg: Optional[dict] = None) -> Dict[str, dict]:
+    """要点包目录（供 AI 选包/适用性判断）：{file: {id,label,domain,pack_type,definition,checkpoints}}。
+
+    横跨文件按 mtime 缓存；词表/要点包改动后自动失效。
+    """
+    cfg = cfg if cfg is not None else (_get_cfg() or {})
+    try:
+        files = sorted(f for f in os.listdir(PACK_DIR) if f.endswith(".yaml"))
+        key = (
+            tuple((f, os.path.getmtime(os.path.join(PACK_DIR, f))) for f in files),
+            os.path.getmtime(TYPES_PATH) if os.path.exists(TYPES_PATH) else 0.0,
+        )
+    except Exception:
+        return {}
+    if key in _CATALOG_CACHE:
+        return _CATALOG_CACHE[key]
+    by_pid, _ = _type_maps(cfg)
+    try:
+        plist = {p["file"]: p for p in list_packs()}
+    except Exception:
+        plist = {}
+    cat: Dict[str, dict] = {}
+    for f in files:
+        meta = plist.get(f) or {}
+        try:
+            with open(os.path.join(PACK_DIR, f), "r", encoding="utf-8") as fh:
+                data = yaml.safe_load(fh) or {}
+        except Exception:
+            continue
+        pid = _pack_id(f)
+        t = by_pid.get(pid, {})
+        ptype = meta.get("pack_type") or ("通用" if pid in ("common", "bank_general") else "业务")
+        cps = []
+        for c in data.get("checkpoints") or []:
+            cid = str(c.get("id") or "").strip()
+            if cid:
+                cps.append({
+                    "id": cid,
+                    "title": str(c.get("title") or "").strip(),
+                    "level": str(c.get("level") or ""),
+                    "method": str(c.get("method") or ""),
+                })
+        cat[f] = {
+            "id": pid,
+            "file": f,
+            "label": t.get("label") or meta.get("label") or pid,
+            "domain": t.get("domain") or meta.get("domain") or "",
+            "pack_type": ptype,
+            "definition": t.get("definition") or ("通用审查要点（适用该领域所有合同）" if ptype == "通用" else ""),
+            "checkpoints": cps,
+        }
+    _CATALOG_CACHE[key] = cat
+    return cat
+
+
+def _doc_excerpts(doc, zone_chars: int = 900, body_chars: int = 3200) -> Tuple[str, str]:
+    """给模型看的名称区（首页/开头）+ 正文摘录（去目录页）。"""
+    lines = [l for l in (getattr(doc, "lines", None) or [])
+             if not getattr(l, "is_toc", False) and str(getattr(l, "text", "") or "").strip()]
+    if not lines:
+        return "", ""
+    if getattr(doc, "kind", "") == "docx":
+        zone = "\n".join(l.text for l in lines[:14])[:zone_chars]
+    else:
+        zone = "\n".join(l.text for l in lines if l.page == 1)[:zone_chars] or "\n".join(l.text for l in lines[:14])[:zone_chars]
+    body = "\n".join(l.text for l in lines)[:body_chars]
+    return zone, body
+
+
+def _route_prompt(result: ClassifyResult, zone: str, body: str, cat: dict) -> Tuple[str, str]:
+    system = (
+        "你是银行与保险合同审查的要点包选择助手。你的任务：根据合同名称区与正文摘录，从【要点包清单】中选出"
+        "真正适用于本合同的业务包（0–3 个），并指出已选包（含该领域通用包）中因产品形态/险种不同而不适用的个别要点。\n"
+        "硬性规则：\n"
+        "1. packs 只能从【要点包清单】里“业务包”的英文 id（文件名去掉 .yaml）中选择；通用包由系统按领域自动带，"
+        "不要在 packs 里写 common / bank_general。宁缺毋滥：只选合同自身性质确实对应的业务包，不得因“可能相关”多选。\n"
+        "2. 判断必须依据合同自身内容（标题、险种/产品名称、责任结构、当事人角色），不要被文件名或规则推荐误导。"
+        "例如：机动车辆保险只选 auto，不要再带 property_liability；银行借记卡章程/个人开户及综合服务协议属于银行通用类合同，"
+        "packs 为空（由系统带 bank_general）；只有信用卡领用合约/章程才选 bank_creditcard；借款合同只有在正文含独立担保专章/"
+        "担保条款时才追加 bank_guarantee。\n"
+        "3. skip_checkpoints 只能列出“最终选中包（packs + 该领域通用包）”内的要点 id，且仅当该要点明确因产品形态/险种"
+        "不适用（如分红型不适用万能险最低保证利率、投资连结险投资风险提示；财产险的保险价值/施救费/重复保险不适用于"
+        "雇主责任险等责任险；非贷款合同不适用年化利率要点；驾乘意外险不查职业类别）。只是条款缺失、拿不准或可能有争议的"
+        "不要列入（缺失由后续审查处理）。\n"
+        "4. evidence 必须逐字摘自【名称区】或【正文摘录】，不得改写、不得编造；即使 packs 为空也要摘录能说明合同性质的原文。\n"
+        "5. gate 只能是：合同（正式合同/条款/章程/协议等）| 非合同（判例、监管文书、公告、费率表等）。\n"
+        "6. 输出严格 JSON：{\"gate\":\"合同|非合同\",\"domain\":\"保险|银行|混合|未知\",\"packs\":[\"auto\"],"
+        "\"skip_checkpoints\":[{\"id\":\"ANN-002\",\"reason\":\"不超过40字\"}],\"reason\":\"不超过80字\",\"evidence\":\"逐字原文\"}"
+    )
+    parts = [
+        "【规则识别参考（仅供参考，可以纠正）】",
+        f"门控：{result.gate}；领域：{result.domain}；置信度：{result.confidence}；"
+        f"规则推荐业务包：{'、'.join(result.business_packs or []) or '无'}",
+    ]
+    notes = [str(x) for x in ((result.evidence or {}).get("notes") or [])[:3]]
+    if notes:
+        parts.append("规则说明：" + "；".join(notes))
+    parts.append("\n【要点包清单】")
+    generals = [v for v in cat.values() if v["pack_type"] == "通用"]
+    business = [v for v in cat.values() if v["pack_type"] != "通用"]
+    for title, group in (("通用包（系统按领域自动带，不要在 packs 中选择）", generals),
+                         ("业务包（packs 只能从以下 id 中选择）", business)):
+        parts.append("■ " + title)
+        for v in group:
+            cps_txt = "；".join(f"{c['id']} {c['title']}" for c in v["checkpoints"])
+            parts.append(f"- {v['id']}［{v['domain']}］{v['label']}：{v['definition']}\n  要点：{cps_txt}")
+    parts.append("\n【名称区（合同开头）】\n" + (zone or "（空）"))
+    parts.append("\n【正文摘录】\n" + (body or "（空）"))
+    parts.append("\n请输出 JSON。")
+    return system, "\n".join(parts)
+
+
+def _match_source_quote(raw: str, src_norm: str, src_loose: str) -> str:
+    """引文回验：整句或分句必须能在名称区/正文摘录中逐字找到；返回命中的片段，失败返回空串。"""
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    frags = [raw] + [x.strip() for x in re.split(r"[；;。\n]", raw) if x.strip()]
+    for frag in frags:
+        fn = _norm(frag)
+        if len(fn) >= 4 and (fn in src_norm or (len(fn) >= 6 and _loose_norm(frag) in src_loose)):
+            return frag
+    return ""
+
+
+def _ai_meta(result: ClassifyResult, info: dict) -> ClassifyResult:
+    """AI 选包未被采纳（调用失败/输出非法/引文回验失败）→ 规则结果原样保留，仅记录原因。"""
+    new = copy.deepcopy(result)
+    ev = dict(result.evidence or {})
+    ev["ai"] = info
+    new.evidence = ev
+    return new
+
+
+def ai_route(doc, result: ClassifyResult, llm, cfg: Optional[dict] = None) -> ClassifyResult:
+    """AI 参与选包与适用性判断（侧栏可选项；在规则结果基础上复核，可纠正错选/漏选/多选）。
+
+    - 输入：合同名称区 + 正文摘录 + 全部要点包目录（业务包定义与要点标题）+ 规则参考；
+    - 输出校验：packs 必须是目录内业务包 id；skip_checkpoints 必须属于最终选中包（含领域通用包）；
+      evidence 必须逐字来自名称区/正文摘录；任一关键项失败/模型不可用 → 退回规则结果（evidence.ai.ok=False）。
+    - 与规则一致：保留原置信度与确认状态，source=rule+ai；
+      与规则不一致（含非合同→合同、空包→业务包）：置信度中、needs_confirm=True、source=rule+ai（仍由人工确认）。
+    """
+    if llm is None or not getattr(llm, "enabled", False):
+        return result
+    try:
+        if result.gate == "文本不足":
+            return result
+        cfg = cfg if cfg is not None else _get_cfg()
+        if not cfg:
+            return result
+        zone, body = _doc_excerpts(doc)
+        src = (zone or "") + "\n" + (body or "")
+        src_norm = _norm(src)
+        if len(src_norm) < 30:
+            return result
+        cat = pack_catalog(cfg)
+        if not cat:
+            return result
+        system, user = _route_prompt(result, zone, body, cat)
+        key = "route|" + AI_ROUTE_VERSION + "|" + hashlib.sha1(
+            (system + "||" + user).encode("utf-8")).hexdigest()
+        parsed = _LLM_CACHE.get(key)
+        if parsed is None:
+            try:
+                if hasattr(llm, "route_packs"):
+                    parsed = llm.route_packs(system, user)
+                elif hasattr(llm, "_chat"):
+                    parsed = _parse_json_loose(llm._chat(system, user))
+                else:
+                    parsed = None
+            except Exception as exc:
+                parsed = None
+                err = f"{type(exc).__name__}: {exc}"
+            else:
+                err = str(getattr(llm, "last_error", "") or "")
+            if isinstance(parsed, dict):
+                _LLM_CACHE[key] = parsed
+            if not isinstance(parsed, dict):
+                return _ai_meta(result, {"ok": False, "error": (err or "模型未返回有效 JSON")[:160]})
+        else:
+            err = ""
+
+        # ---- gate / domain / packs 校验
+        gate_raw = str(parsed.get("gate") or "").strip()
+        if gate_raw not in ("合同", "非合同"):
+            return _ai_meta(result, {"ok": False, "error": f"gate 非法（{gate_raw[:20]}），已退回规则结果"})
+        gate = gate_raw
+        if "packs" not in parsed or not isinstance(parsed.get("packs"), list):
+            return _ai_meta(result, {"ok": False, "error": "缺少 packs 数组，已退回规则结果"})
+        chosen: List[str] = []
+        if gate == "合同":
+            for x in parsed.get("packs") or []:
+                pid = _pack_id(str(x or "").strip())
+                meta = cat.get(_pack_file(pid))
+                if meta and meta["pack_type"] != "通用" and pid not in chosen:
+                    chosen.append(pid)
+            chosen = chosen[:3]
+            if chosen:
+                dom0 = cat[_pack_file(chosen[0])]["domain"]
+                chosen = [p for p in chosen if cat[_pack_file(p)]["domain"] == dom0]
+                domain = dom0
+            else:
+                dom_raw = str(parsed.get("domain") or "").strip()
+                if dom_raw in (cfg.get("domains") or {}):
+                    domain = dom_raw
+                elif result.domain in (cfg.get("domains") or {}):
+                    domain = result.domain
+                else:
+                    return _ai_meta(result, {"ok": False,
+                                             "error": f"gate=合同 但 domain 非法（{dom_raw[:12]}）且无业务包，已退回规则结果"})
+        else:
+            chosen = []
+            domain = "未知"
+
+        # ---- 引文回验
+        ev_raw = str(parsed.get("evidence") or "").strip()
+        ev_hit = _match_source_quote(ev_raw, src_norm, _loose_norm(src))
+        if not ev_hit:
+            return _ai_meta(result, {"ok": False, "error": "引文回验未通过（evidence 并非名称区/正文原文），已退回规则结果"})
+
+        # ---- skip_checkpoints 校验（只能是最终选中包 + 该领域通用包的要点）
+        allowed_files: List[str] = []
+        if gate == "合同":
+            allowed_files = [_pack_file(p) for p in chosen]
+            gp = ((cfg.get("domains") or {}).get(domain) or {}).get("general_pack")
+            if gp and gp not in allowed_files:
+                allowed_files.append(gp)
+        skip_out: List[dict] = []
+        seen_skip = set()
+        for item in parsed.get("skip_checkpoints") or []:
+            if not isinstance(item, dict):
+                continue
+            cid = str(item.get("id") or "").strip()
+            reason = str(item.get("reason") or "").strip()[:80]
+            if not cid or not reason or cid in seen_skip:
+                continue
+            hit = next((f for f in allowed_files
+                        if any(c["id"] == cid for c in cat.get(f, {}).get("checkpoints", []))), "")
+            if not hit:
+                continue
+            skip_out.append({"id": cid, "reason": reason, "pack": hit})
+            seen_skip.add(cid)
+            if len(skip_out) >= 20:
+                break
+
+        # ---- 融合：与规则一致则保留原置信度；不一致则降为“中置信、须人工确认”
+        rule_b = list(result.business_packs or [])
+        same = (gate == result.gate and domain == result.domain and set(chosen) == set(rule_b))
+        new = copy.deepcopy(result)
+        new.gate = gate
+        new.domain = domain
+        new.business_packs = chosen if gate == "合同" else []
+        new.primary = new.business_packs[0] if new.business_packs else ""
+        new.skip_checkpoints = skip_out if gate == "合同" else []
+        new.packs = resolve_packs(new, cfg=cfg)
+        changed = not same
+        if changed:
+            new.confidence = "中"
+            new.needs_confirm = True
+        new.source = "rule+ai"
+        ev = dict(result.evidence or {})
+        ev["rules"] = list(ev.get("rules") or []) + (["A-02"] if changed else ["A-01"])
+        reason = str(parsed.get("reason") or "").strip()[:160]
+        ev["ai"] = {
+            "ok": True, "gate": gate_raw, "domain": str(parsed.get("domain") or ""),
+            "packs": list(chosen), "skip_checkpoints": skip_out, "reason": reason,
+            "evidence": ev_hit[:160], "changed": changed,
+            "rule_gate": result.gate, "rule_domain": result.domain, "rule_packs": rule_b,
+        }
+        notes = list(ev.get("notes") or [])
+        by_label = {v["id"]: v["label"] for v in cat.values()}
+        if changed:
+            old_label = "、".join(by_label.get(p, p) for p in rule_b) or ("非合同/未识别" if result.gate != "合同" else "仅通用包")
+            new_label = "、".join(by_label.get(p, p) for p in new.business_packs) or (
+                "仅通用包" if new.packs else "无要点包")
+            notes.append(f"AI 调整选包：{old_label} → {new_label}（{reason or '模型判断'}；置信度降为中，须人工确认）。")
+        else:
+            notes.append(f"AI 复核选包：与规则一致（{reason or '模型确认'}）。")
+        if skip_out:
+            notes.append("AI 判定不适用要点：" + "、".join(f"{x['id']}（{x['reason']}）" for x in skip_out[:6])
+                         + ("…" if len(skip_out) > 6 else ""))
+        ev["notes"] = notes
+        new.evidence = ev
+        # AI 把业务包清空时，把规则原选作为一键回退候选
+        if changed and rule_b and not new.business_packs:
+            alts = list(result.alternatives or [])
+            pid = result.primary or rule_b[0]
+            if not any(_pack_id(a.get("pack", "")) == pid for a in alts):
+                alts.insert(0, {"pack": pid, "score": 0.0, "source": "rule", "reason": "规则原推荐",
+                                "label": by_label.get(pid, pid)})
+            new.alternatives = alts
+        return new
+    except Exception as exc:
+        return _ai_meta(result, {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:160]})
 
 
 # ------------------------------------------------------------------ 配置校验

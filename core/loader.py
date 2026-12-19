@@ -8,10 +8,11 @@
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -20,9 +21,70 @@ try:  # PyMuPDF 2.x 推荐 import pymupdf
 except Exception:  # pragma: no cover
     import fitz  # type: ignore
 
-from .ocr import ocr_image
+from .ocr import OCRTimeout, ocr_image
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if raw:
+        try:
+            val = int(raw)
+            if val > 0:
+                return val
+        except ValueError:
+            pass
+    return default
+
+
+# OCR 渲染上限：防止超大页面 / 超高 DPI / 手机原图被放大到上亿像素，导致长时间无响应或 OOM
+OCR_MAX_SIDE = _env_int("IA_OCR_MAX_SIDE", 3600)            # 单边最大像素
+OCR_MAX_PIXELS = _env_int("IA_OCR_MAX_PIXELS", 12_000_000)  # 总像素上限（约 12MP）
+
+
+def _ocr_render_plan(w_pt: float, h_pt: float, dpi: float,
+                     max_side: Optional[int] = None,
+                     max_pixels: Optional[int] = None) -> Dict[str, float]:
+    """计算 OCR 页面实际渲染比例：不超过设定 DPI，同时受单边像素与总像素上限约束。
+
+    A4（595×842 pt）在 300 DPI 内不受限；360 DPI 或超大页面会自动降到上限内并标记 capped。
+    """
+    w_pt = max(float(w_pt), 1.0)
+    h_pt = max(float(h_pt), 1.0)
+    want = max(float(dpi), 1.0) / 72.0
+    cap_side = int(max_side or OCR_MAX_SIDE)
+    cap_px = int(max_pixels or OCR_MAX_PIXELS)
+    limit = min(want, cap_side / max(w_pt, h_pt), math.sqrt(cap_px / (w_pt * h_pt)))
+    limit = max(limit, 1e-4)
+    scale = min(want, limit)
+    return {
+        "scale": scale,
+        "w": max(1, int(round(w_pt * scale))),
+        "h": max(1, int(round(h_pt * scale))),
+        "eff_dpi": round(scale * 72.0, 1),
+        "requested_dpi": float(dpi),
+        "capped": scale < want - 1e-6,
+    }
+
+
+def _render_gray(page, dpi: float):
+    """按 _ocr_render_plan 渲染灰度图，返回 (numpy 像素数组, 渲染计划)。"""
+    plan = _ocr_render_plan(page.rect.width, page.rect.height, dpi)
+    mat = fitz.Matrix(plan["scale"], plan["scale"])
+    pix = page.get_pixmap(matrix=mat, colorspace=fitz.csGRAY, alpha=False)
+    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
+    out = dict(plan, w=int(pix.width), h=int(pix.height))
+    return arr, out
+
+
+def _notify(progress: Optional[Callable[[int, int, str], None]], done: int, total: int, msg: str) -> None:
+    if progress is None:
+        return
+    try:
+        progress(done, total, msg)
+    except Exception:
+        pass
 
 
 @dataclass
@@ -34,6 +96,8 @@ class Line:
     size: Optional[float] = None
     shaded: Optional[bool] = None  # 是否有底纹/色块背景（免责条款“背景突出”常见写法）
     is_toc: bool = False      # 目录页/目录条目：只能作索引，不能当正文条款
+    font: Optional[str] = None     # PDF 文本层主字体名（扫描件 / DOCX 为空）
+    centered: Optional[bool] = None  # 是否居中短行（免责标题常见排版；仅 PDF 文本层可判）
     char_start: Optional[int] = None  # DOCX 段落内字符偏移起点（PDF 侧为空；见 core/anchor.py）
     char_end: Optional[int] = None    # DOCX 段落内字符偏移终点（不含）
     para_idx: Optional[int] = None    # DOCX：body 顺序段落序号（0-based，含表格内段落；PDF 侧为空）
@@ -48,6 +112,8 @@ class Line:
             "size": self.size,
             "shaded": self.shaded,
             "is_toc": self.is_toc,
+            "font": self.font,
+            "centered": self.centered,
             "char_start": self.char_start,
             "char_end": self.char_end,
             "para_idx": self.para_idx,
@@ -152,6 +218,52 @@ def detect_toc_pages(lines: Iterable) -> List[int]:
     return toc
 
 
+def detect_summary_pages(pdf) -> List[int]:
+    """识别批注版置顶的“预审批注摘要”页（系统追加页，不是合同原文），返回 1-based 页码。
+
+    判据：第 1 页以“预审批注摘要”开头；后续页为摘要续页（同一字体族且含条目/页脚标记）。
+    仅用于剔除旧摘要，防止把上次审查的结论当成合同正文污染本次结果。
+    """
+    pages: List[int] = []
+    in_summary = False
+    for i, page in enumerate(pdf, start=1):
+        if i > 12:
+            break
+        try:
+            txt = re.sub(r"\s+", "", page.get_text("text") or "")
+        except Exception:
+            break
+        fonts = set()
+        try:
+            for b in page.get_text("dict").get("blocks", []):
+                if b.get("type") != 0:
+                    continue
+                for ln in b.get("lines", []):
+                    for s in ln.get("spans", []):
+                        if (s.get("text") or "").strip() and s.get("font"):
+                            fonts.add(str(s.get("font")).strip())
+        except Exception:
+            fonts = set()
+        if not in_summary:
+            if i == 1 and ("预审批注摘要" in txt[:30]):
+                in_summary = True
+                pages.append(i)
+            else:
+                break
+            continue
+        yahei = bool(fonts) and all(("yahei" in f.lower() or "雅黑" in f or "iaf" in f.lower()
+                                     or f.lower() in ("helvetica", "helv")) for f in fonts)
+        markers = any(m in txt for m in (
+            "预审批注摘要", "原件P", "（全文未定位）", "（相关条款）", "总要点", "问题清单（按原件页码）",
+            "需人工确认（系统不做推断）", "摘要页为系统追加",
+        ))
+        if yahei and markers:
+            pages.append(i)
+        else:
+            break
+    return pages
+
+
 @dataclass
 class Document:
     filename: str
@@ -161,8 +273,10 @@ class Document:
     page_sizes: List[tuple] = field(default_factory=list)
     ocr_pages: int = 0
     used_ocr: bool = False
+    ocr_timeout: bool = False   # 本次 OCR 是否因单页超时中止（后续页已跳过并退回文本层）
     notes: List[str] = field(default_factory=list)
     toc_pages: List[int] = field(default_factory=list)   # 识别出的目录页（1-based）
+    summary_pages: List[int] = field(default_factory=list)  # 批注版置顶摘要页（1-based，已从正文剥离）
     para_count: int = 0         # DOCX：虚拟段落总数（含空段落与表格内段落）
     table_cells: int = 0        # DOCX：表格内文本段落数
 
@@ -187,6 +301,39 @@ class Document:
 
     def body_lines_of_page(self, page: int) -> List[Line]:
         return [l for l in self.lines if l.page == page and not l.is_toc]
+
+
+_FONT_SUBSET = re.compile(r"^[A-Z]{6}\+")
+
+
+def _clean_font(name: str) -> str:
+    """去掉子集前缀（ABCDEF+SimSun → SimSun），便于跨行比较字体族。"""
+    return _FONT_SUBSET.sub("", (name or "").strip())
+
+
+def _dominant_font(spans) -> Optional[str]:
+    chars: Dict[str, int] = {}
+    for s in spans:
+        f = _clean_font(s.get("font") or "")
+        if f:
+            chars[f] = chars.get(f, 0) + len((s.get("text") or "").strip())
+    if not chars:
+        return None
+    return max(chars.items(), key=lambda kv: kv[1])[0]
+
+
+def _is_centered_line(bbox, page_width: float) -> bool:
+    """短行居中：行宽不超过版心 72%，左右留白大致对称（标题居中常见，正文段落不会命中）。"""
+    try:
+        x0, x1 = float(bbox[0]), float(bbox[2])
+    except Exception:
+        return False
+    w = x1 - x0
+    if page_width <= 0 or w <= 0 or w > page_width * 0.6:
+        return False
+    left, right = x0, page_width - x1
+    # 正文两端对齐时左右页边距天然接近，不能只比左右对称；要求两侧留白都明显大于页边距
+    return abs(left - right) <= page_width * 0.03 and min(left, right) >= page_width * 0.12
 
 
 def _is_bold(span: dict) -> bool:
@@ -313,15 +460,19 @@ def _text_layer_lines(page, pno: int) -> List[Line]:
                     bold=is_bold,
                     size=round(float(size), 1),
                     shaded=_is_shaded(bbox, shades),
+                    font=_dominant_font(spans),
+                    centered=_is_centered_line(bbox, float(page.rect.width)),
                 )
             )
     return out
 
 
-def _scanned_lines(page, pno: int, dpi: int) -> List[Line]:
-    pix = page.get_pixmap(dpi=dpi, colorspace=fitz.csGRAY)
-    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
-    scale = 72.0 / dpi  # 把像素坐标换算回 PDF 点，便于回写批注
+def _scanned_lines(page, pno: int, dpi: float, info: Optional[dict] = None) -> List[Line]:
+    """整页 OCR → 带坐标的文本行。info 回填实际渲染尺寸/等效 DPI/是否触发上限。"""
+    arr, plan = _render_gray(page, dpi)
+    if info is not None:
+        info.update(plan)
+    scale = 1.0 / plan["scale"]  # 像素坐标 → PDF 点（与页面尺寸一致，批注框才能对上）
     out: List[Line] = []
     for text, box in ocr_image(arr):
         out.append(
@@ -336,7 +487,9 @@ def _scanned_lines(page, pno: int, dpi: int) -> List[Line]:
     return out
 
 
-def load_document(path: str, dpi: int = 200, force_ocr: bool = False) -> Document:
+def load_document(path: str, dpi: float = 200, force_ocr: bool = False,
+                  progress: Optional[Callable[[int, int, str], None]] = None) -> Document:
+    """加载文档。progress(done, total, message) 可选：OCR 逐页进度回调（界面进度条用）。"""
     ext = os.path.splitext(path)[1].lower()
     name = os.path.basename(path)
 
@@ -348,13 +501,27 @@ def load_document(path: str, dpi: int = 200, force_ocr: bool = False) -> Documen
 
     if ext in IMAGE_EXT:
         doc = fitz.open()
-        pix = fitz.Pixmap(path)
-        page = doc.new_page(width=pix.width, height=pix.height)
+        src_pix = fitz.Pixmap(path)
+        page = doc.new_page(width=src_pix.width, height=src_pix.height)
         page.insert_image(page.rect, filename=path)
         d = Document(filename=name, page_count=1, kind="image", used_ocr=True, ocr_pages=1)
-        d.lines = _scanned_lines(page, 1, dpi)
+        info: dict = {}
+        _notify(progress, 0, 1, "正在 OCR 识别图片")
+        try:
+            # 图片页的页面尺寸就是像素尺寸：按 72 DPI 渲染 = 原始像素 1:1，不再被 220/200 DPI 放大
+            d.lines = _scanned_lines(page, 1, 72, info)
+        except OCRTimeout as exc:
+            d.lines = []
+            d.ocr_timeout = True
+            d.notes.append(f"图片 OCR 超时（{exc}），已跳过；请压缩图片尺寸或降低分辨率后重试。")
+        _notify(progress, 1, 1, "OCR 完成")
+        if info.get("capped"):
+            d.notes.append(
+                f"图片分辨率较大（{src_pix.width}×{src_pix.height} px），OCR 已按上限 "
+                f"{info['w']}×{info['h']} px（等效 {info['eff_dpi']:.0f} DPI）缩放后识别，以控制耗时。"
+            )
         d.page_sizes = [(page.rect.width, page.rect.height)]
-        if not d.lines:
+        if not d.lines and not d.ocr_timeout:
             d.notes.append("OCR 未识别到文字，请检查图片分辨率或是否安装 OCR 依赖。")
         _mark_toc(d)
         return d
@@ -370,23 +537,64 @@ def load_document(path: str, dpi: int = 200, force_ocr: bool = False) -> Documen
     chars_per_page = len("".join(probe.split())) / max(pdf.page_count, 1)
     need_ocr = force_ocr or chars_per_page < 80
 
+    ocr_broken = False
+    timeout_note = ""
+    cap_note = ""
     for i, page in enumerate(pdf, start=1):
-        if need_ocr:
-            lines = _scanned_lines(page, i, dpi)
-            doc.ocr_pages += 1
-            if not lines:  # OCR 失败时保留可能存在的少数字层
+        if need_ocr and not ocr_broken:
+            _notify(progress, i - 1, pdf.page_count, f"正在 OCR 第 {i}/{pdf.page_count} 页")
+            info = {}
+            try:
+                lines = _scanned_lines(page, i, dpi, info)
+                doc.ocr_pages += 1
+                if info.get("capped") and not cap_note:
+                    cap_note = (
+                        f"第 {i} 页尺寸/分辨率较大，OCR 已按上限 {info['w']}×{info['h']} px"
+                        f"（等效 {info['eff_dpi']:.0f} DPI；设定 {dpi} DPI）渲染，以控制耗时。"
+                    )
+            except OCRTimeout as exc:
+                # 单页超时：判定引擎挂起，后续页不再调用 OCR，避免逐页重复等待超时
+                ocr_broken = True
+                doc.ocr_timeout = True
+                timeout_note = (
+                    f"OCR 超时/挂起（{exc}）：自第 {i} 页起跳过其余页面的 OCR 并退回文本层"
+                    "（扫描件该页及以后将无文字）。可降低 OCR DPI 或拆分文件后重试。"
+                )
+                lines = _text_layer_lines(page, i)
+            if not lines and not ocr_broken:  # OCR 失败时保留可能存在的少数字层
                 lines = _text_layer_lines(page, i)
         else:
             lines = _text_layer_lines(page, i)
         doc.lines.extend(lines)
 
+    _notify(progress, pdf.page_count, pdf.page_count, "OCR 完成")
     doc.used_ocr = need_ocr and doc.ocr_pages > 0
     doc.kind = "scanned" if need_ocr else "text"
     if need_ocr:
+        if timeout_note:
+            doc.notes.append(
+                f"判定为扫描件（平均每页 {chars_per_page:.0f} 字符），OCR 因超时中止"
+                f"（完成 {doc.ocr_pages}/{pdf.page_count} 页）。"
+            )
+        else:
+            doc.notes.append(
+                f"判定为扫描件（平均每页 {chars_per_page:.0f} 字符），已按 {dpi} DPI 本地 OCR，"
+                f"{doc.ocr_pages}/{pdf.page_count} 页。扫描件无法读取字体格式，"
+                "“免责条款是否加粗提示”类检查将转为人工确认。"
+            )
+    if cap_note:
+        doc.notes.append(cap_note)
+    if timeout_note:
+        doc.notes.append(timeout_note)
+    # 批注版置顶的“预审批注摘要”页不是合同原文：剥离，避免旧结论污染本次审查
+    summ = detect_summary_pages(pdf)
+    if summ:
+        sset = set(summ)
+        doc.lines = [l for l in doc.lines if l.page not in sset]
+        doc.summary_pages = summ
         doc.notes.append(
-            f"判定为扫描件（平均每页 {chars_per_page:.0f} 字符），已按 {dpi} DPI 本地 OCR，"
-            f"{doc.ocr_pages}/{pdf.page_count} 页。扫描件无法读取字体格式，"
-            "“免责条款是否加粗提示”类检查将转为人工确认。"
+            "检测到批注版置顶摘要页（" + "、".join(f"第{p}页" for p in summ)
+            + "）并已剥离：摘要为系统追加、不属于合同原文，不参与审查与原文锚定；请尽量上传原件。"
         )
     _mark_toc(doc)
     if doc.toc_pages:

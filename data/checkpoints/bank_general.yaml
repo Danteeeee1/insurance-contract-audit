@@ -3,11 +3,11 @@ pack_name: 银行合同通用条款合规
 pack: 银行合同通用条款合规
 domain: 银行
 pack_type: 通用
-version: 1.0.1
+version: 1.0.2
 status: 征询稿
 effective: "2026-12-20"
 owner: 法务组
-updated: "2026-12-18"
+updated: "2026-12-19"
 applies_to: [银行合同, 通用]
 note: >
   schema v2 通用包：适用于借款、担保、信用卡及其他银行格式合同的基础合规审查。
@@ -19,6 +19,9 @@ changelog:
   - version: 1.0.1
     date: "2026-12-18"
     change: 只调参数不改条数：BGEN-002 补 skip_if_absent（无“免除/减轻责任”类章节判不适用）；BGEN-014 排除担保/抵押/质押类合同（skip_if_regex + skip_detail）。依据 7 份公开银行合同基线预检（T0'）。
+  - version: 1.0.2
+    date: "2026-12-19"
+    change: 只调参数不改条数：BGEN-014 applies_to 限定为借款合同/信用卡合同（借记卡章程、开户及综合服务协议不再误报）；配合引擎“无独立免责章节但有散见免责表述时转人工确认”的改动（BGEN-002 适用于信用卡合约）。依据 25 份判例合同人工复核。
 
 checkpoints:
 
@@ -369,7 +372,8 @@ checkpoints:
       在合同首页或息费条款中以显著方式列明年化利率（含年化综合资金成本）、计息方式与计算公式，
       同时列明日利率/月利率换算关系；分期业务统一采用利息形式展示。
     basis: [CONS-22, CIVIL-680]
-    applies_to: [银行合同, 通用]
+    # 仅贷款类产品适用：借款合同与信用卡合同；借记卡章程、开户/结算账户协议等通用类合同不适用（T1 校准）
+    applies_to: [借款合同, 信用卡合同]
     scope: 息费披露
     source: 人工
     reviewed_by: 要点组初稿，待法务复核

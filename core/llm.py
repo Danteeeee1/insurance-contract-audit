@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Dict, List, Optional
 
 import requests
@@ -34,6 +35,76 @@ class LLMClient:
     @property
     def enabled(self) -> bool:
         return bool(self.api_key)
+
+    def test_connection(self, timeout: float = 15.0) -> Dict:
+        """测试 API 连接（最小请求）：验证 Base URL、API Key 与模型名是否可用。
+
+        返回 {ok, latency_ms, message, status, model, endpoint}；不发送任何业务/合同数据，max_tokens=5。
+        供界面「测试 API 连接」按钮及部署前自检调用；错误信息按 HTTP 状态码给出可读提示。
+        """
+        endpoint = f"{self.base_url}/chat/completions"
+        t0 = time.perf_counter()
+
+        def _fail(msg: str, status: Optional[int] = None) -> Dict:
+            return {"ok": False, "latency_ms": int((time.perf_counter() - t0) * 1000),
+                    "message": msg, "status": status, "model": self.model, "endpoint": endpoint}
+
+        if not self.enabled:
+            return _fail("未配置 API Key")
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": "请只回复：OK"}],
+            "temperature": 0,
+            "max_tokens": 5,
+            "stream": False,
+        }
+        try:
+            resp = requests.post(
+                endpoint,
+                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=timeout,
+            )
+        except requests.exceptions.Timeout:
+            return _fail(f"连接超时（>{timeout:g}s）：请检查 Base URL、网络或代理设置")
+        except requests.exceptions.SSLError as exc:
+            return _fail(f"SSL 证书校验失败：{exc}")
+        except requests.exceptions.ConnectionError as exc:
+            return _fail(f"无法连接 API 地址（请确认 Base URL 可访问且不是本机代理地址）：{str(exc)[:120]}")
+        except Exception as exc:
+            return _fail(f"{type(exc).__name__}: {exc}")
+        ms = int((time.perf_counter() - t0) * 1000)
+        if resp.status_code == 200:
+            try:
+                data = resp.json()
+                content = data["choices"][0]["message"]["content"]
+            except Exception:
+                return _fail("HTTP 200 但响应不是有效的对话补全格式，请检查 Base URL 是否为 OpenAI 兼容端点", 200)
+            reply = re.sub(r"\s+", " ", str(content or "")).strip()[:40]
+            return {"ok": True, "latency_ms": ms, "message": f"连接成功（模型回复：{reply or '空'}）",
+                    "status": 200, "model": data.get("model") or self.model, "endpoint": endpoint}
+        detail = ""
+        try:
+            j = resp.json()
+            err = j.get("error") if isinstance(j, dict) else None
+            if isinstance(err, dict):
+                detail = str(err.get("message") or err)
+            elif err:
+                detail = str(err)
+            elif isinstance(j, dict):
+                detail = str(j.get("message") or "")
+        except Exception:
+            detail = (resp.text or "")
+        detail = re.sub(r"\s+", " ", str(detail)).strip()[:200]
+        hints = {
+            401: "API Key 无效或未授权，请检查 Key 是否正确/已过期",
+            402: "账户余额不足或额度受限，请充值或更换 Key",
+            403: "无权访问该模型或接口，请检查账号权限",
+            404: "接口或模型不存在，请检查 Base URL（官方为 https://api.deepseek.com）与模型名",
+            429: "请求过于频繁或额度受限，请稍后重试",
+        }
+        hint = hints.get(resp.status_code, "请求失败，请检查 Base URL 与模型名")
+        return _fail(f"HTTP {resp.status_code}：{hint}" + (f"（{detail}）" if detail else ""), resp.status_code)
 
     def _chat(self, system: str, user: str, json_mode: bool = True,
               timeout: Optional[float] = None) -> Optional[str]:
@@ -94,6 +165,17 @@ class LLMClient:
         """低置信合同类型复核（core.classify.llm_refine 调用；单次、8 秒超时）。"""
         return self._parse_json(self._chat(system, user, json_mode=True, timeout=8))
 
+    def route_packs(self, system: str, user: str) -> Optional[Dict]:
+        """AI 参与选包与适用性判断（core.classify.ai_route 调用；单次，45 秒超时）。
+
+        返回 {gate, domain, packs, skip_checkpoints, reason, evidence}；校验与融合由调用方完成。
+        """
+        return self._parse_json(self._chat(system, user, json_mode=True, timeout=45))
+
+    def review_findings(self, system: str, user: str) -> Optional[Dict]:
+        """规则结论复核（core.engine._ai_review_rule_findings 调用；返回 {items:[...]}）。"""
+        return self._parse_json(self._chat(system, user, json_mode=True, timeout=90))
+
     def judge(self, checkpoint: dict, context: str, doc_name: str) -> Optional[Dict]:
         """对单个要点做语义判定。返回 {verdict, reason, evidence:[原文片段], suggestion}"""
         ask = (checkpoint.get("params") or {}).get("ask") or checkpoint.get("requirement", "")
@@ -101,8 +183,10 @@ class LLMClient:
             f"- {b['citation']}：{re.sub(chr(10), ' ', b['text'])[:300]}"
             for b in checkpoint.get("_basis", [])
         )
+        dom = str(checkpoint.get("_domain") or "")
+        who = "银行合同" if "银行" in dom else ("保险合同" if dom else "保险合同与银行合同")
         system = (
-            "你是人身险/财产险条款合规审查专家。你的任务是对照给定的审查要点，判断合同条款是否合规。\n"
+            f"你是{who}条款合规审查专家。你的任务是对照给定的审查要点，判断合同条款是否合规。\n"
             "硬性规则：\n"
             "1. 只依据【条款原文】作答，不得引用你记忆中的法条或案例；依据由系统提供，不要自行添加。\n"
             "2. evidence 必须逐字摘自【条款原文】，不得改写、不得拼接不存在的句子；找不到原文时 evidence 为空数组。\n"
@@ -125,7 +209,7 @@ class LLMClient:
     def find_anchor(self, checkpoint: dict, context: str, doc_name: str) -> Optional[Dict]:
         """规则类/语义类要点没有可定位锚点时，让模型在候选条款中挑出最相关的原文。"""
         system = (
-            "你是保险条款检索助手。给定审查要点与【候选条款原文】，请找出与该要点最相关的 1–3 句原文。\n"
+            "你是合同条款检索助手。给定审查要点与【候选条款原文】，请找出与该要点最相关的 1–3 句原文。\n"
             "硬性规则：\n"
             "1. quotes 只能从【候选条款原文】逐字摘录，不得改写、不得总结、不得跨句拼接；\n"
             "2. 即使条款没有直接约定该事项，也要摘录最可能相关（如释义、除外、申请材料、解除合同）的原文；\n"
@@ -148,7 +232,7 @@ class LLMClient:
         value 只允许 model 给出纯数字，系统会用正则回验 quote 中确实出现该数字，防止编造。
         """
         system = (
-            "你是保险条款核查助手。规则引擎未能在条款中识别到某个审查要点，请你核对【条款原文】：\n"
+            "你是保险合同与银行合同条款核查助手。规则引擎未能在条款中识别到某个审查要点，请你核对【条款原文】：\n"
             "1. 若条款以另一种表述实际包含了该要求：exists 填 true，并在 quote 中逐字摘录对应原文；\n"
             "2. 若条款只写了“由投保时约定/以保单载明为准”或表述含糊导致无法确定：exists 填 null，"
             "quote 逐字摘录该处原文，reason 说明原因；\n"

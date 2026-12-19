@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -37,7 +38,12 @@ NEG_PREFIX = ("不", "无", "非", "未", "免")
 
 _LOOSE_PUNCT = re.compile(r"[\s，。；：、,.;:!?！？\"'“”‘’（）()《》〈〉【】\[\]{}·—\-…~|/\\]+")
 _AUTO_STOP = {"是否", "的", "与", "和", "及", "或", "以及", "明确", "清晰", "约定", "条款", "合同",
-              "保险", "规定", "要求", "存在", "载明", "列明", "是否明确"}
+              "保险", "规定", "要求", "存在", "载明", "列明", "是否明确",
+              # 比较/量度类泛词：单独命中（如“超过30mmHg”）不能作为相关条款锚点
+              "超过", "不超过", "低于", "高于", "不足", "不少于", "不多于", "以上", "以下", "以内",
+              "最长", "最短", "上限", "下限"}
+# 纯数字/量词（“30”“30日”“30%”“30元”）不作相关条款检索词，避免数字巧合产生弱锚点
+_NUM_ONLY_KW = re.compile(r"^[\d０-９.．,，%％元日天年月个岁周倍份小时]+$")
 
 
 def norm(s: str) -> str:
@@ -139,6 +145,52 @@ def _cn_numeral(n: float) -> str:
     return head + _cn_numeral(rest)
 
 
+_CN_NUM_CHARS = set(_CN_DIGIT) | set("十百")
+_CN_NUM_UNITS = ("个工作日", "工作日", "小时", "个月", "周岁", "日", "天", "月", "年", "%", "％")
+
+
+def _numeric_shadow(text: str) -> Tuple[str, List[int]]:
+    """生成“中文数字 → 阿拉伯数字”的匹配影子文本，并返回影子字符 → 原串下标。
+
+    只转换后接计量单位的中文数字（三十日→30日、十五日→15日、二十四小时→24小时、两日→2日），
+    且要求能规范往返（排除“二〇二〇年”这类年份写法）。原文、引文与锚点保持不变：
+    命中区间用映射换回原串切片，保证证据仍回指中文原文。
+    """
+    if not text:
+        return "", []
+    out: List[str] = []
+    omap: List[int] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch not in _CN_NUM_CHARS:
+            out.append(ch)
+            omap.append(i)
+            i += 1
+            continue
+        j = i
+        while j < n and text[j] in _CN_NUM_CHARS:
+            j += 1
+        run = text[i:j]
+        rest = text[j:]
+        unit_hit = any(rest.startswith(u) for u in _CN_NUM_UNITS)
+        val = _to_number(run) if (unit_hit and len(run) <= 6) else None
+        converted = None
+        if val is not None and 0 < val <= 999 and val == int(val):
+            if _cn_numeral(val) == run.replace("两", "二"):
+                converted = str(int(val))
+        if converted is None:
+            for k in range(i, j):
+                out.append(text[k])
+                omap.append(k)
+        else:
+            for k, c in enumerate(converted):
+                out.append(c)
+                omap.append(i if k == 0 else min(i + k, j - 1))
+        i = j
+    return "".join(out), omap
+
+
 def _bigrams(s: str) -> set:
     if len(s) < 2:
         return set(s)
@@ -162,6 +214,13 @@ class Finding:
     basis: List[dict] = field(default_factory=list)
     anchor_kind: str = ""       # direct=规则/模型直接命中原文；related=最相关条款（供人工核对）
     llm_assisted: bool = False  # 该条是否经过大模型判定/复核/定位
+    ai_reviewed: bool = False   # 规则结论经过“AI 复核规则结论”复核（维持或改判）
+    ai_overturned: bool = False # 规则结论被 AI 复核改判（误报降级）
+    merged_into: str = ""       # 跨包同一事实去重：被合并到的要点编号（此时 status=不适用）
+    ai_upgraded: bool = False   # 规则判“通过”，经 AI 反查升级为问题（防漏报）
+    ai_advised: bool = False    # 需人工确认项已生成 AI 预审建议（尚未采纳）
+    ai_advice: Dict = field(default_factory=dict)  # {suggested_status, confidence, quote, reason, evidence}
+    advice_applied: bool = False  # 界面已采纳 AI 预审建议
 
     @property
     def is_problem(self) -> bool:
@@ -190,12 +249,106 @@ class Finding:
         }
 
 
+_PROD_PACK_TAGS = {
+    "critical_illness": ("重疾险",), "medical": ("医疗险",), "accident": ("意外险",),
+    "life": ("寿险",), "annuity": ("年金险",), "auto": ("车险",),
+}
+_BANK_PACK_TAGS = {
+    "bank_loan": "借款合同", "bank_guarantee": "担保合同",
+    "bank_creditcard": "信用卡合同", "bank_general": "银行合同",
+}
+
+
+def _infer_doc_types(doc) -> Optional[Tuple[str, set]]:
+    """推断文档的产品/合同类型标签（用于 applies_to 适用性判定），返回 (domain, tags)。
+
+    复杂子类型按名称区/正文特征细化：年金险细分分红/万能/投连；财产险 vs 责任险；
+    银行借款细分银团/固定资产/流动资金贷款。返回 None = 无法可靠判定 → 不做适用性过滤。
+    """
+    try:
+        from .classify import classify_document
+        res = classify_document(doc)
+    except Exception:
+        return None
+    dom = getattr(res, "domain", "") or ""
+    if dom not in ("保险", "银行"):
+        return None
+    packs: List[str] = []
+    for p in list(getattr(res, "packs", None) or []) + list(getattr(res, "business_packs", None) or []):
+        pid = os.path.splitext(os.path.basename(str(p)))[0]
+        if pid and pid not in packs:
+            packs.append(pid)
+    raw = "\n".join(l.text for l in doc.lines if not l.is_toc)
+    full = norm(raw)
+    zone = full[:1500]
+    tags: set = set()
+    if dom == "保险":
+        for pid in packs:
+            if pid in _PROD_PACK_TAGS:
+                tags.update(_PROD_PACK_TAGS[pid])
+            if pid == "property_liability":
+                is_prop = bool(re.search(r"财产(?:一切|基本|综合)险|企业财产保险|家庭财产保险|财产损失保险", zone))
+                is_liab = bool(re.search(r"责任保险|责任险|公众责任|雇主责任|产品责任", zone))
+                if is_liab and not is_prop:
+                    tags.add("责任险")
+                elif is_prop and not is_liab:
+                    tags.add("财产险")
+                else:
+                    tags.update({"财产险", "责任险"})
+            if pid == "annuity":
+                if "年金" in full:
+                    tags.add("年金险")
+                if re.search(r"分红型|分红保险|分红险|现金红利|红利", full):
+                    tags.add("分红险")
+                if re.search(r"万能型|万能保险|万能险|万能账户|结算利率|最低保证利率", full):
+                    tags.add("万能险")
+                if re.search(r"投资连结|投连险|投连|投资账户|单位价格", full):
+                    tags.add("投连险")
+    else:
+        tags.add("银行合同")
+        for pid in packs:
+            if pid in _BANK_PACK_TAGS:
+                tags.add(_BANK_PACK_TAGS[pid])
+        if "银团" in full:
+            tags.add("银团贷款")
+        if "固定资产贷款" in full or "项目融资" in full:
+            tags.add("固定资产贷款")
+        if "流动资金贷款" in full:
+            tags.add("流动资金贷款")
+    if not tags:
+        return None
+    return dom, tags
+
+
+def _checkpoint_applicability(cp: dict, ctx: "Context") -> Tuple[bool, str]:
+    """按要点 applies_to 与文档类型标签判断本要点是否适用；无法判定类型时不过滤。"""
+    if not ctx.doc_tags:
+        return True, ""
+    ap = [str(x).strip() for x in (cp.get("applies_to") or []) if str(x).strip()]
+    if not ap:
+        return True, ""
+    cp_domain = str(cp.get("_domain") or "")
+    if "通用" in ap and cp_domain and cp_domain == ctx.doc_domain:
+        return True, ""
+    if set(ap) & ctx.doc_tags:
+        return True, ""
+    label = "、".join(sorted(ctx.doc_tags))
+    return False, (f"该要点适用范围为「{'/'.join(ap)}」，本合同识别为「{label or ctx.doc_domain}」，"
+                   f"按合同/产品类型判不适用。")
+
+
 class Context:
-    def __init__(self, doc: Document, clauses: List[Clause], llm: Optional[LLMClient], use_llm: bool):
+    def __init__(self, doc: Document, clauses: List[Clause], llm: Optional[LLMClient], use_llm: bool,
+                 skip_map: Optional[Dict[str, str]] = None):
         self.doc = doc
         self.clauses = clauses
         self.llm = llm
         self.use_llm = use_llm
+        inferred = _infer_doc_types(doc)
+        self.doc_domain: str = inferred[0] if inferred else ""
+        self.doc_tags: Optional[set] = inferred[1] if inferred else None
+        # AI 选包时判定“因产品形态/险种不适用”的要点：{cid: reason} → 直接记为不适用（可审计）
+        self.skip_map: Dict[str, str] = dict(skip_map or {})
         # DOCX 文档：证据用段落号+字符区间（Anchor kind="docx"），PDF 用页码+坐标框
         self.is_docx = getattr(doc, "kind", "") == "docx"
         # 只认正文行：目录页的“第X条 标题 …… 页码”不能作为命中依据/锚点
@@ -470,12 +623,18 @@ class Context:
 
     # ------------------------------------------------------------ 相关条款兜底锚点
     def related_anchor(self, keywords: Sequence[str]) -> Optional[dict]:
-        """没有原文命中时，找与要点最相关的条款原文行作为人工核对锚点。"""
+        """没有原文命中时，找与要点最相关的条款原文行作为人工核对锚点。
+
+        裸数字/量词（30、日、%、元、天…）不作检索词：只凭数字巧合命中的原文（如
+        “30mmHg”“30%”“工资/30×天数”）是弱锚点，宁可不框、只把便签挂在摘要页。
+        """
         kws: List[str] = []
         for k in keywords or []:
             for v in str(k).split("|"):
                 v = norm_loose(v)
-                if len(v) >= 2 and v not in kws:
+                if len(v) < 2 or _NUM_ONLY_KW.fullmatch(v):
+                    continue
+                if v not in kws:
                     kws.append(v)
         if not kws:
             return None
@@ -661,6 +820,24 @@ def evaluate(cp: dict, ctx: Context) -> Finding:
     params = cp.get("params") or {}
     method = f.method
 
+    # 适用性：按要点 applies_to 与合同/产品类型标签过滤（如分红年金不查万能/投连要点、
+    # 责任险不查财产险专属要点、非借款合同不查借款要点）
+    ok, why = _checkpoint_applicability(cp, ctx)
+    if not ok:
+        f.status = ST_NA
+        f.detail = why
+        f.confidence = 0.95
+        return f
+
+    # AI 选包阶段判定“产品形态/险种不适用”的要点：不计入问题项，原因随意见书/台账保留
+    if f.cid in ctx.skip_map:
+        f.status = ST_NA
+        f.detail = f"AI 判定该要点不适用于本合同：{ctx.skip_map[f.cid]}"
+        f.confidence = 0.6
+        f.anchor_kind = ""
+        f.llm_assisted = True
+        return f
+
     skip_if = cp.get("skip_if") or []
     for s in skip_if:
         if norm(s) and norm(s) in ctx.full:
@@ -773,7 +950,8 @@ def _eval_numeric(cp, params, ctx: Context, f: Finding):
             continue
         pat = re.compile(pat_src, re.IGNORECASE)
         for unit_text, ls in units:
-            for m in pat.finditer(unit_text):
+            shadow, omap = _numeric_shadow(unit_text)
+            for m in pat.finditer(shadow):
                 val = None
                 for g in m.groups():
                     val = _to_number(str(g)) if g else None
@@ -781,9 +959,14 @@ def _eval_numeric(cp, params, ctx: Context, f: Finding):
                         break
                 if val is None:
                     continue
-                ln = _line_at(ls, m.start())
+                if not omap:
+                    continue
+                o_start = omap[m.start()]
+                o_end = omap[min(m.end() - 1, len(omap) - 1)] + 1
+                quote = unit_text[o_start:o_end] or m.group(0)
+                ln = _line_at(ls, o_start)
                 if ln is not None:
-                    found.append((ln, val, m.group(0)))
+                    found.append((ln, val, quote))
         if found:
             break
     if not found:
@@ -859,9 +1042,35 @@ def _eval_keyword_present(cp, params, ctx: Context, f: Finding):
         f.anchor_kind = "direct" if f.evidence else ""
         f.confidence = 0.9
     else:
-        f.status = ST_MISSING
-        f.detail = "未检出必要内容：" + "、".join(missing) + "。"
-        f.confidence = 0.7
+        # 未命中时可声明为“需人工确认”（如条款正文通常不含的投保人声明）
+        want = str(params.get("missing_status") or "").strip()
+        f.status = want if want in (ST_MISSING, ST_REVIEW, ST_NA) else ST_MISSING
+        base = "未检出必要内容：" + "、".join(missing) + "。"
+        note = str(params.get("missing_detail") or params.get("missing_note") or "").strip()
+        f.detail = base + ((" " + note) if note else "")
+        f.confidence = 0.6 if f.status == ST_REVIEW else 0.7
+
+
+def _body_baseline(lines) -> Tuple[Optional[str], Optional[float]]:
+    """正文基线字体（按字符数最多的字体）与中位字号，用于判断免责条款排版是否与正文有区别。"""
+    font_chars: Dict[str, int] = {}
+    sizes: List[float] = []
+    for l in lines:
+        if l.is_toc:
+            continue
+        n = len(norm(l.text))
+        if n < 10:
+            continue
+        if getattr(l, "font", None):
+            font_chars[l.font] = font_chars.get(l.font, 0) + n
+        if l.size:
+            sizes.append(float(l.size))
+    base_font = max(font_chars.items(), key=lambda kv: kv[1])[0] if font_chars else None
+    base_size = None
+    if sizes:
+        sizes.sort()
+        base_size = sizes[len(sizes) // 2]
+    return base_font, base_size
 
 
 def _eval_highlight(cp, params, ctx: Context, f: Finding):
@@ -899,6 +1108,26 @@ def _eval_highlight(cp, params, ctx: Context, f: Finding):
             if sc == 3:
                 break
     if idx is None:
+        # 信用卡合约等常无独立“责任免除”章节，而以“除外/不承担责任”等散见表述出现：
+        # 不直接判“疑似缺失”，转为人工核对是否已作显著提示。
+        inline_hits = []
+        inline_kws = []
+        for l in lines:
+            n = norm(l.text)
+            for k in kws:
+                if k and k in n and k not in inline_kws:
+                    inline_kws.append(k)
+                    if l not in inline_hits:
+                        inline_hits.append(l)
+        if inline_hits:
+            f.status = ST_REVIEW
+            f.detail = ("未找到“责任免除/除外责任”独立章节标题，但正文存在免责类表述（"
+                        + "、".join(f"“{k}”" for k in inline_kws[:3])
+                        + "）；该合同无独立免责章节体例，是否已以显著方式提示需人工核对。")
+            f.confidence = 0.3
+            f.evidence = [ctx.line_anchor(inline_hits[0])]
+            f.anchor_kind = "direct"
+            return
         f.status = ST_MISSING
         f.detail = "未找到“责任免除/除外责任”章节标题，条款结构可能不完整，请人工确认。"
         f.confidence = 0.6
@@ -973,14 +1202,51 @@ def _eval_highlight(cp, params, ctx: Context, f: Finding):
             f"（实质明确说明义务仍须人工确认并留存证据）。"
         )
         f.confidence = 0.85
-    else:
-        f.status = ST_FAIL
+        return
+
+    # 未检出加粗/底纹时，再看字体族、字号与居中排版：
+    # 司法解释二第十一条把“字体、字号、颜色等明显区别”也列为显著标志，
+    # 只查加粗/底纹会把“独立字体 + 居中标题”的免责章误判为完全未提示。
+    base_font, base_size = _body_baseline(ctx.lines)
+    n_body = len(body)
+    font_diff = [l for l in body if base_font and l.font and l.font != base_font]
+    size_diff = [l for l in body if base_size and l.size and abs(float(l.size) - base_size) > 0.8]
+    diff_idx = {id(l) for l in font_diff} | {id(l) for l in size_diff}
+    diff_ratio = (len(diff_idx) / n_body) if n_body else 0.0
+    title_font_diff = bool(base_font and title_line.font and title_line.font != base_font)
+    title_size_diff = bool(base_size and title_line.size and float(title_line.size) > base_size + 0.8)
+    title_centered = bool(title_line.centered)
+    if diff_ratio >= 0.5 or (n_body == 0 and (title_font_diff or title_size_diff or title_centered)):
+        bits: List[str] = []
+        fonts = sorted({l.font for l in font_diff if l.font})
+        if fonts:
+            bits.append("独立字体 " + "、".join(fonts[:2]))
+        sizes = sorted({float(l.size) for l in size_diff if l.size})
+        if sizes:
+            bits.append("字号 " + "、".join(f"{s:g}pt" for s in sizes[:2]))
+        if title_centered:
+            bits.append("标题居中")
+        if title_font_diff and not fonts:
+            bits.append("标题字体与正文不同")
+        if not bits:
+            bits.append("正文字体/字号与正文不同")
+        f.status = ST_REVIEW
         f.detail = (
-            f"免责章节标题与正文均未显著标注，显著标注比例仅 {ratio:.0%}（阈值 {min_ratio:.0%}，"
-            "已检查加粗与底纹）。提示义务在形式上未达标，该免责条款存在被认定“不产生效力”的风险"
-            "（保险法第十七条、司法解释二第十一条）。"
+            f"免责章节未检出加粗/底纹（显著标注比例 {ratio:.0%}，阈值 {min_ratio:.0%}），"
+            f"但排版与正文有明显区别（{'、'.join(bits)}；正文字体/字号基线 {base_font or '未知'}/"
+            f"{f'{base_size:g}pt' if base_size else '未知'}）。按司法解释二第十一条，字体、字号、"
+            "颜色等明显区别也可能构成“足以引起注意”的提示，是否达到标准需人工核对。"
         )
-        f.confidence = 0.88
+        f.confidence = 0.4
+        return
+
+    f.status = ST_FAIL
+    f.detail = (
+        f"免责章节标题与正文均未显著标注，显著标注比例仅 {ratio:.0%}（阈值 {min_ratio:.0%}，"
+        "已检查加粗、底纹、字体族、字号与居中排版）。提示义务在形式上未达标，该免责条款存在被认定"
+        "“不产生效力”的风险（保险法第十七条、司法解释二第十一条）。"
+    )
+    f.confidence = 0.88
 
 
 def _eval_pair_conflict(cp, params, ctx: Context, f: Finding):
@@ -1148,10 +1414,489 @@ def _llm_post(ctx: Context, kind: str, cp: dict, f: Finding) -> None:
     f.llm_assisted = True
 
 
+# --------------------------------------------------------------------- AI 复核规则结论（可选项）
+_RULE_METHODS = ("numeric", "keyword_present", "keyword_absent", "highlight", "pair_conflict")
+
+_AI_REVIEW_SYSTEM = (
+    "你是保险合同与银行合同条款合规审查的复核专家。规则引擎已给出若干“不合规/疑似缺失”的初审结论，"
+    "请逐条对照【要点要求】【规则结论】【条款原文】复核该结论是否成立（是否为误报）。\n"
+    "判定口径：\n"
+    "1. verdict=\"维持\"：规则结论成立（条款确实违规，或确实未约定该事项）。\n"
+    "2. verdict=\"误报\"：规则结论不成立。仅在下列情形改判：\n"
+    "   a) 原文以其他表述、同义措辞或中文数字已经满足要求，规则只是没匹配到；\n"
+    "   b) 该要点因产品形态/险种/合同性质不适用于本合同（须说明原因并在 quote 中摘录能证明产品形态的原文）；\n"
+    "   c) 规则命中的对象/上下文被误读（如否定、引用、释义、与要点无关的段落）。\n"
+    "3. 判“误报”时必须同时给出 suggested_status（通过 / 不适用 / 需人工确认）、quote（逐字摘自【条款原文】，"
+    "不得改写、不得拼接）与 reason（不超过80字）。证据不足、无法从原文确认时一律“维持”，不要臆测。\n"
+    "4. method=numeric 时：若原文已约定具体数值，请在 value 中填纯数字（如 90、15、60、30），"
+    "且该数值必须出现在 quote 中；无法确认数值时 value=null（系统会按原文回验数值后重新计算是否满足要求）。\n"
+    "5. method=highlight 时：仅根据文字无法确认字体/底纹/排版显著性的，一律“维持”，不得假设已加粗。\n"
+    "6. method=pair_conflict 时：注意产品形态豁免（如保证续保的长期健康保险不适用“一年期产品不得保证续保”）。\n"
+    "7. method=keyword_absent 时：只有上下文表明该表述是引用、否定或并非该违规含义时才可改判。\n"
+    "8. 输出严格 JSON：{\"items\":[{\"cid\":\"\",\"verdict\":\"维持|误报\",\"suggested_status\":\"\","
+    "\"value\":null,\"quote\":\"\",\"reason\":\"\"}]}"
+)
+
+
+def _ev_key(e: dict):
+    return (e.get("page"), e.get("para_idx"), e.get("block"), e.get("char_start"),
+            tuple(e.get("bbox") or ()))
+
+
+def _merge_review_evidence(old: List[dict], ev: dict) -> List[dict]:
+    """复核引文锚点置前，保留原规则证据（去重，最多 3 条）。"""
+    k = _ev_key(ev)
+    rest = [e for e in (old or []) if _ev_key(e) != k]
+    return [ev] + rest[:2]
+
+
+def _review_block(idx: int, cp: dict, f: Finding, ctx: Context) -> str:
+    params = cp.get("params") or {}
+    facts = []
+    if f.method == "numeric":
+        facts.append(f"数值规则：op={params.get('op', 'le')} limit={params.get('limit')} unit={params.get('unit', '')}")
+    elif f.method == "keyword_present":
+        facts.append("应检出关键词：" + "、".join(str(x) for x in (params.get("keywords") or []))
+                     + f"（mode={params.get('mode', 'any')}）")
+    elif f.method == "keyword_absent":
+        facts.append("禁止出现表述：" + "、".join(str(x) for x in (params.get("phrases") or [])))
+    elif f.method == "highlight":
+        facts.append("显著性规则：按加粗/底纹占比统计（统计值为 0 表示两者皆未检出，不代表字体/字号/居中排版未作区分）")
+    elif f.method == "pair_conflict":
+        facts.append("互斥组合 A：" + "、".join(str(x) for x in (params.get("a") or []))
+                     + "；B：" + "、".join(str(x) for x in (params.get("b") or [])))
+    kws = params.get("retrieve") or _anchor_keywords(cp)
+    context, _ = _retrieve_clauses(ctx, kws, 10, 2600)
+    ev_txt = "；".join(str(e.get("text") or "")[:160] for e in (f.evidence or [])[:3] if e.get("text"))
+    lines = [f"### [{idx}] {f.cid}｜{f.title}（{f.level}｜{f.method}）",
+             f"标准要求：{re.sub(chr(10), ' ', cp.get('requirement') or '')[:280]}"]
+    if facts:
+        lines.append("；".join(facts))
+    lines.append(f"规则结论：{f.status}｜{f.detail[:220]}")
+    lines.append(f"规则命中/关联原文：{ev_txt or '（无）'}")
+    lines.append("【条款原文节选】\n" + (context or "（未检索到相关条款）"))
+    return "\n".join(lines)
+
+
+def _apply_review_item(ctx: Context, cp: dict, f: Finding, it: dict) -> None:
+    """校验并应用一条模型复核结果。任何校验失败都保持规则结论不变。"""
+    verdict = str(it.get("verdict") or "").strip()
+    if not verdict:
+        return
+    if "维持" in verdict or verdict.lower() in ("keep", "agree", "uphold"):
+        f.ai_reviewed = True
+        f.llm_assisted = True
+        return
+    if "误报" not in verdict and verdict.lower() not in ("overturn", "false_positive", "dismiss"):
+        return
+    sug_raw = str(it.get("suggested_status") or "").strip()
+    sug = {"通过": ST_PASS, "不适用": ST_NA, "需人工确认": ST_REVIEW,
+           "pass": ST_PASS, "na": ST_NA, "review": ST_REVIEW}.get(sug_raw, "")
+    if not sug:
+        sug = ST_REVIEW  # 未给出合法改判目标时，保守降级为人工确认
+    quote = str(it.get("quote") or "").strip()
+    reason = str(it.get("reason") or "").strip()[:160]
+    if len(norm(quote)) < 4:
+        return
+    # 引文回验：必须能在原文中逐字（宽松口径）定位；bigram 近似召回（approx）不算逐字，视为编造
+    ev = ctx.anchor_quote(quote, related=(sug == ST_REVIEW))
+    if not ev or ev.get("approx"):
+        return
+    anchored_text = str(ev.get("text") or quote)
+
+    # numeric：模型给出的数值必须能在原文回验，并由系统按 op/limit 重算
+    extra = ""
+    if f.method == "numeric" and sug == ST_PASS:
+        params = cp.get("params") or {}
+        val = it.get("value")
+        num: Optional[float] = None
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            num = float(val)
+        elif isinstance(val, str):
+            num = _to_number(val)
+        if num is None:
+            sug = ST_REVIEW
+            reason = (reason + "（模型未给出具体数值，未采信为通过）").strip()
+        else:
+            cn = _cn_numeral(num)
+            nq = norm(quote) + norm(anchored_text)
+            if f"{num:g}" not in nq and not (cn and cn in nq):
+                sug = ST_REVIEW
+                reason = (reason + f"（模型给出的数值 {num:g} 未在原文中出现，未采信）").strip()
+            else:
+                op = params.get("op", "le")
+                limit = float(params.get("limit", 0))
+                unit = params.get("unit", "")
+                ok = {"le": num <= limit, "lt": num < limit, "ge": num >= limit,
+                      "gt": num > limit, "eq": num == limit}.get(op, True)
+                if not ok:
+                    orig = f.detail
+                    f.status = ST_FAIL
+                    f.detail = (f"AI 复核：原文约定 {num:g}{unit}（原文：{quote[:120]}），"
+                                f"不满足『≤{limit:g}{unit}』要求，改判不合规。原规则结论：{orig}")
+                    f.confidence = 0.8
+                    f.evidence = _merge_review_evidence(f.evidence, ev)
+                    f.anchor_kind = "direct"
+                    f.llm_assisted = True
+                    f.ai_reviewed = True
+                    f.ai_overturned = True
+                    return
+                extra = f"（原文约定 {num:g}{unit}）"
+
+    orig_status, orig_detail = f.status, f.detail
+    f.status = sug
+    f.confidence = {ST_PASS: 0.75, ST_NA: 0.75, ST_REVIEW: 0.45}[sug]
+    f.detail = (f"AI 复核改判为{sug}：{reason or '规则结论不适用'}{extra}（原文：{quote[:120]}）。"
+                f"原规则结论（{orig_status}）：{orig_detail}")
+    f.evidence = _merge_review_evidence(f.evidence, ev)
+    f.anchor_kind = "related" if sug == ST_REVIEW else "direct"
+    f.llm_assisted = True
+    f.ai_reviewed = True
+    f.ai_overturned = True
+
+
+def _ai_review_rule_findings(ctx: Context, cp_by_id: Dict[str, dict], findings: List[Finding]) -> None:
+    """对规则引擎判出的“不合规/疑似缺失”再做一次大模型复核（分批并发，降低规则误报）。"""
+    cands = [f for f in findings
+             if f.method in _RULE_METHODS and f.status in (ST_FAIL, ST_MISSING) and not f.llm_assisted]
+    if not cands:
+        return
+    chunks = [cands[i:i + 5] for i in range(0, len(cands), 5)]
+
+    def work(chunk: List[Finding]) -> None:
+        blocks = [_review_block(j + 1, cp_by_id.get(f.cid) or {}, f, ctx) for j, f in enumerate(chunk)]
+        user = "请逐条复核以下规则初审结论，输出 JSON。\n\n" + "\n\n".join(blocks)
+        try:
+            if hasattr(ctx.llm, "review_findings"):
+                res = ctx.llm.review_findings(_AI_REVIEW_SYSTEM, user)
+            elif hasattr(ctx.llm, "_chat"):
+                raw = ctx.llm._chat(_AI_REVIEW_SYSTEM, user)
+                res = ctx.llm._parse_json(raw) if hasattr(ctx.llm, "_parse_json") else None
+            else:
+                res = None
+        except Exception:
+            res = None
+        if not isinstance(res, dict) or not isinstance(res.get("items"), list):
+            return
+        by_cid = {str(it.get("cid") or "").strip(): it for it in res["items"] if isinstance(it, dict)}
+        for f in chunk:
+            it = by_cid.get(f.cid)
+            if it:
+                _apply_review_item(ctx, cp_by_id.get(f.cid) or {}, f, it)
+
+    with ThreadPoolExecutor(max_workers=min(3, len(chunks))) as ex:
+        list(ex.map(work, chunks))
+
+
+# ------------------------------------------------------------ AI 反向复核：规则判“通过”的红线/高等级要点
+_PASS_RECHECK_METHODS = ("numeric", "keyword_absent", "pair_conflict")
+
+_AI_RECHECK_PASS_SYSTEM = (
+    "你是合同条款合规审查的反查助手。规则引擎初审判定若干“红线/高”风险要点“通过”，"
+    "请对照【要点要求】【规则通过依据】【条款原文】判断是否存在规则漏掉的问题（漏报反查）。\n"
+    "原则：宁可维持，不要臆测。只有原文存在明确、可直接逐字引用的相反证据时才判“问题”。\n"
+    "1. verdict=\"问题\"：必须给出 suggested_status（不合规/疑似缺失）、quote（逐字摘自【条款原文】，"
+    "不得改写、不得拼接）与 reason（不超过80字）；证据不足一律 verdict=\"维持\"。\n"
+    "2. verdict=\"维持\"：未发现相反证据，规则通过结论成立。\n"
+    "3. 系统只受理可机检的方法，并按下列口径复核；不满足一律不采信：\n"
+    "   - numeric：请在 value 中填纯数字，且该数值必须出现在 quote 中；系统按 op/limit 重算，只有确实不满足要求才升级；\n"
+    "   - keyword_absent：quote 中必须出现被禁止的表述（同义改写不算，须为原词）；\n"
+    "   - pair_conflict：quote 中必须同时出现互斥组合 A、B 两方的原词。\n"
+    "4. 其他方法（关键词语义、排版显著性等）不在本次反查范围，不要输出。\n"
+    "5. 输出严格 JSON：{\"items\":[{\"cid\":\"\",\"verdict\":\"维持|问题\",\"suggested_status\":\"不合规|疑似缺失\","
+    "\"value\":null,\"quote\":\"\",\"reason\":\"\"}]}"
+)
+
+
+def _phrase_positive_in(phrase: str, text: str) -> bool:
+    """短语在文本中正向出现（紧邻前缀是否定词“不/无/非/未/免”时不认为是正向命中）。"""
+    p, t = norm(phrase), norm(text)
+    if not p or p not in t:
+        return False
+    idx = t.find(p)
+    prefix = t[max(0, idx - 2):idx]
+    return not any(prefix.endswith(neg) for neg in NEG_PREFIX)
+
+
+def _apply_pass_recheck_item(ctx: Context, cp: dict, f: Finding, it: dict) -> None:
+    """应用一条“通过项反查”结果：只有逐字引文回验 + 方法对应的要件校验通过才升级。"""
+    verdict = str(it.get("verdict") or "").strip()
+    if not verdict or ("问题" not in verdict and verdict.lower() not in ("problem", "overturn", "violation")):
+        return
+    params = cp.get("params") or {}
+    method = f.method
+    if method not in _PASS_RECHECK_METHODS:
+        return
+    quote = str(it.get("quote") or "").strip()
+    reason = str(it.get("reason") or "").strip()[:160]
+    if len(norm(quote)) < 4:
+        return
+    ev = ctx.anchor_quote(quote, related=False)
+    if not ev or ev.get("approx"):
+        return
+    atext = str(ev.get("text") or quote)
+    nq, na = norm(quote), norm(atext)
+    if method == "numeric":
+        op = params.get("op", "le")
+        limit = float(params.get("limit", 0))
+        unit = params.get("unit", "")
+        val = it.get("value")
+        num: Optional[float] = None
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            num = float(val)
+        elif isinstance(val, str):
+            num = _to_number(val)
+        if num is None:
+            return
+        cn = _cn_numeral(num)
+        if f"{num:g}" not in nq + na and not (cn and cn in nq + na):
+            return
+        ok = {"le": num <= limit, "lt": num < limit, "ge": num >= limit,
+              "gt": num > limit, "eq": num == limit}.get(op, True)
+        if ok:
+            return
+        detail = (f"原文约定 {num:g}{unit}（原文：{quote[:120]}），不满足『{op} {limit:g}{unit}』要求；"
+                  f"{reason or '规则通过结论不成立'}")
+    elif method == "keyword_absent":
+        phrases = params.get("phrases") or []
+        hit = next((p for p in phrases
+                    if any(_phrase_positive_in(v, quote) for v in str(p).split("|"))), "")
+        if not hit:
+            return
+        detail = f"原文出现禁止/违规表述“{hit}”（原文：{quote[:120]}）；{reason or '规则未检出该表述'}"
+    else:  # pair_conflict
+        a = [p for p in (params.get("a") or []) if _phrase_positive_in(p, quote)]
+        b = [p for p in (params.get("b") or []) if _phrase_positive_in(p, quote)]
+        if not (a and b):
+            return
+        detail = (f"原文同时出现互斥表述“{a[0]}”与“{b[0]}”（原文：{quote[:120]}）；"
+                  f"{reason or '规则未检出该互斥组合'}")
+    ev_old = list(f.evidence or [])
+    f.evidence = _merge_review_evidence(ev_old, ev)
+    f.llm_assisted = True
+    f.ai_reviewed = True
+    f.ai_upgraded = True
+    if f.level == "红线":
+        f.status = ST_REVIEW
+        f.detail = (f"AI 反查发现红线风险，改判需人工确认（原规则结论：通过）：{detail}")
+        f.confidence = 0.5
+    else:
+        f.status = ST_FAIL
+        f.detail = (f"AI 反查改判（原规则结论：通过）：{detail}。需复核确认。")
+        f.confidence = 0.7
+    # 记录原规则结论到 detail（红线/非红线统一附加）
+    if "原规则结论：通过" not in f.detail:
+        f.detail += "（原规则结论：通过）"
+    f.anchor_kind = "direct"
+
+
+def _ai_recheck_pass(ctx: Context, cp_by_id: Dict[str, dict], findings: List[Finding]) -> None:
+    """对红线/高等级且规则判“通过”的可机检要点做反向复核（防漏报）。"""
+    cands = [f for f in findings
+             if f.status == ST_PASS and f.level in ("红线", "高")
+             and f.method in _PASS_RECHECK_METHODS and not f.llm_assisted]
+    cands.sort(key=lambda f: (LEVEL_ORDER.get(f.level, 9), f.cid))
+    cands = cands[:30]
+    if not cands:
+        return
+    chunks = [cands[i:i + 5] for i in range(0, len(cands), 5)]
+
+    def work(chunk: List[Finding]) -> None:
+        blocks = [_review_block(j + 1, cp_by_id.get(f.cid) or {}, f, ctx) for j, f in enumerate(chunk)]
+        user = ("请对以下规则判“通过”的要点做漏报反查，只输出有原文证据的问题项；"
+                "无问题也请逐条返回 verdict=维持。\n\n" + "\n\n".join(blocks))
+        try:
+            if hasattr(ctx.llm, "review_findings"):
+                res = ctx.llm.review_findings(_AI_RECHECK_PASS_SYSTEM, user)
+            else:
+                res = None
+        except Exception:
+            res = None
+        if not isinstance(res, dict) or not isinstance(res.get("items"), list):
+            return
+        by_cid = {str(it.get("cid") or "").strip(): it for it in res["items"] if isinstance(it, dict)}
+        for f in chunk:
+            it = by_cid.get(f.cid)
+            if it:
+                _apply_pass_recheck_item(ctx, cp_by_id.get(f.cid) or {}, f, it)
+
+    with ThreadPoolExecutor(max_workers=min(3, len(chunks))) as ex:
+        list(ex.map(work, chunks))
+
+
+# ------------------------------------------------------------ AI 预审：给“需人工确认”项生成建议（不自动生效）
+_ADVICE_SKIP_METHODS = ("highlight", "numeric")
+
+_AI_ADVICE_SYSTEM = (
+    "你是合同条款合规审查的人审辅助助手。规则引擎对下列要点给出“需人工确认”（规则无法自动判定），"
+    "请在【条款原文】中查找依据，为审查人员给出一条参考建议（不会自动生效，须人工采纳）。\n"
+    "1. suggested_status 只能取：通过 / 不合规 / 疑似缺失 / 不适用 / 需人工确认。\n"
+    "   证据不足、含义模糊或需结合投保单/销售环节判断的，一律返回“需人工确认”。\n"
+    "2. 必须给出 confidence（0–1，表示你对该建议的把握）与 quote（逐字摘自【条款原文】，不得改写、不得拼接）；"
+    "返回“需人工确认”时 quote 可为空。\n"
+    "3. 仅在原文确有以下依据时改判：\n"
+    "   - 通过：原文已明确约定要点要求的事项（给出约定原文）；\n"
+    "   - 不合规：原文存在与要点相冲突/违反的明确表述（keyword_absent 须引文含被禁原词；"
+    "pair_conflict 须引文同时含互斥 A、B 两方原词）；\n"
+    "   - 疑似缺失：全文确实未约定该事项（quote 为空或给出最相关条款供参考）；\n"
+    "   - 不适用：该要点因产品形态/合同性质不适用于本合同（quote 摘录能证明产品形态/性质的原文）。\n"
+    "4. 不臆测、不编造；没有把握就返回“需人工确认”。\n"
+    "5. 输出严格 JSON：{\"items\":[{\"cid\":\"\",\"suggested_status\":\"\",\"confidence\":0.0,"
+    "\"quote\":\"\",\"reason\":\"\"}]}"
+)
+
+
+def _apply_advice_item(ctx: Context, cp: dict, f: Finding, it: dict) -> None:
+    """校验并保存一条 AI 预审建议（只写 ai_advice，不改结论）。"""
+    sug_raw = str(it.get("suggested_status") or "").strip()
+    sug = {"通过": ST_PASS, "不合规": ST_FAIL, "疑似缺失": ST_MISSING, "不适用": ST_NA,
+           "需人工确认": ST_REVIEW, "维持": ST_REVIEW}.get(sug_raw, "")
+    if not sug:
+        return
+    try:
+        conf = max(0.0, min(1.0, float(it.get("confidence", 0))))
+    except Exception:
+        conf = 0.0
+    quote = str(it.get("quote") or "").strip()[:300]
+    reason = str(it.get("reason") or "").strip()[:160]
+    if sug == ST_REVIEW:
+        ev = ctx.anchor_quote(quote, related=True) if len(norm(quote)) >= 4 else None
+        f.ai_advice = {"suggested_status": ST_REVIEW, "confidence": round(conf, 2), "quote": quote,
+                       "reason": reason, "evidence": ev or {}, "anchor_kind": "related" if ev else ""}
+        f.ai_advised = True
+        return
+    if sug in (ST_PASS, ST_FAIL, ST_NA) and len(norm(quote)) < 4:
+        return
+    ev = ctx.anchor_quote(quote, related=(sug == ST_NA)) if len(norm(quote)) >= 4 else None
+    if sug in (ST_PASS, ST_FAIL) and (not ev or ev.get("approx")):
+        return
+    # 需逐字引用式的建议：再按方法校验要件，防止模型凭语义猜结论
+    params = cp.get("params") or {}
+    if sug == ST_FAIL and f.method == "keyword_absent":
+        phrases = params.get("phrases") or []
+        if not any(_phrase_positive_in(v, quote) for p in phrases for v in str(p).split("|")):
+            return
+    if sug == ST_FAIL and f.method == "pair_conflict":
+        if not (any(_phrase_positive_in(x, quote) for x in (params.get("a") or []))
+                and any(_phrase_positive_in(x, quote) for x in (params.get("b") or []))):
+            return
+    f.ai_advice = {
+        "suggested_status": sug, "confidence": round(conf, 2), "quote": quote[:200], "reason": reason,
+        "evidence": ev or {}, "anchor_kind": "direct" if sug in (ST_PASS, ST_FAIL) else "related",
+    }
+    f.ai_advised = True
+
+
+def _ai_advice_reviews(ctx: Context, cp_by_id: Dict[str, dict], findings: List[Finding]) -> None:
+    """对最终仍为“需人工确认”的要点生成 AI 预审建议（仅建议，界面上由人采纳/驳回）。"""
+    cands = [f for f in findings
+             if f.status == ST_REVIEW and f.method not in _ADVICE_SKIP_METHODS
+             and not f.merged_into and not f.ai_advised and not f.ai_upgraded]
+    cands.sort(key=lambda f: (LEVEL_ORDER.get(f.level, 9), f.cid))
+    cands = cands[:20]
+    if not cands:
+        return
+    chunks = [cands[i:i + 5] for i in range(0, len(cands), 5)]
+
+    def work(chunk: List[Finding]) -> None:
+        blocks = [_review_block(j + 1, cp_by_id.get(f.cid) or {}, f, ctx) for j, f in enumerate(chunk)]
+        user = ("请对以下“需人工确认”要点逐条给出预审建议（供人工采纳/驳回），"
+                "没有把握就返回 需人工确认。\n\n" + "\n\n".join(blocks))
+        try:
+            if hasattr(ctx.llm, "review_findings"):
+                res = ctx.llm.review_findings(_AI_ADVICE_SYSTEM, user)
+            else:
+                res = None
+        except Exception:
+            res = None
+        if not isinstance(res, dict) or not isinstance(res.get("items"), list):
+            return
+        by_cid = {str(it.get("cid") or "").strip(): it for it in res["items"] if isinstance(it, dict)}
+        for f in chunk:
+            it = by_cid.get(f.cid)
+            if it:
+                _apply_advice_item(ctx, cp_by_id.get(f.cid) or {}, f, it)
+
+    with ThreadPoolExecutor(max_workers=min(3, len(chunks))) as ex:
+        list(ex.map(work, chunks))
+
+
+def _ev_box(ev):
+    """证据的 (page, x0, y0, x1, y1)；无法定位返回 None。"""
+    if not isinstance(ev, dict):
+        return None
+    b = ev.get("bbox")
+    if not b or len(b) != 4:
+        return None
+    try:
+        return (int(ev.get("page") or 0), float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+    except Exception:
+        return None
+
+
+def _box_overlap_ratio(a, b) -> float:
+    ix0, iy0 = max(a[1], b[1]), max(a[2], b[2])
+    ix1, iy1 = min(a[3], b[3]), min(a[4], b[4])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    inter = (ix1 - ix0) * (iy1 - iy0)
+    area_a = max((a[3] - a[1]) * (a[4] - a[2]), 1e-6)
+    area_b = max((b[3] - b[1]) * (b[4] - b[2]), 1e-6)
+    return inter / min(area_a, area_b)
+
+
+def _dedupe_highlight(findings: List[Finding]) -> None:
+    """跨包同一事实去重：不同要点包对同页同一区域都判“未显著提示”时只保留高优先级一条。
+
+    典型：通用包 GEN-001 与财产险包 PROP-005 都查免责章显著提示，同一标题行会被同时命中。
+    被合并条目记为“不适用”（写 merged_into），总数不变、问题项不重复计数。
+    """
+    cands = []
+    for f in findings:
+        if f.method != "highlight" or f.status not in (ST_FAIL, ST_REVIEW, ST_MISSING):
+            continue
+        if not f.evidence:
+            continue
+        box = _ev_box(f.evidence[0])
+        if box is not None:
+            cands.append((f, box))
+    used = set()
+    for i, (f1, b1) in enumerate(cands):
+        if id(f1) in used:
+            continue
+        group = [(f1, b1)]
+        for f2, b2 in cands[i + 1:]:
+            if id(f2) in used or f2.pack == f1.pack or b2[0] != b1[0]:
+                continue
+            if _box_overlap_ratio(b1, b2) >= 0.7:
+                group.append((f2, b2))
+        if len(group) < 2:
+            continue
+        group.sort(key=lambda fb: (LEVEL_ORDER.get(fb[0].level, 9), STATUS_ORDER.get(fb[0].status, 9), fb[0].cid))
+        keep = group[0][0]
+        used.add(id(keep))
+        merges = []
+        for f2, _ in group[1:]:
+            old_status = f2.status
+            f2.status = ST_NA
+            f2.merged_into = keep.cid
+            f2.detail = (f"与 {keep.cid}（{keep.title}）指向同一事实且原文区域相同，已合并去重，"
+                         f"不重复计入问题项。原结论：{old_status}。")
+            f2.confidence = 0.0
+            f2.evidence = []
+            merges.append(f2.cid)
+            used.add(id(f2))
+        if merges:
+            keep.detail = (keep.detail or "") + f"（注：{'、'.join(merges)} 与本条为同一事实，已合并去重）"
+
+
 def run_audit(doc: Document, clauses: List[Clause], checkpoints: List[dict],
-              llm: Optional[LLMClient], use_llm: bool) -> List[Finding]:
-    ctx = Context(doc, clauses, llm, use_llm)
+              llm: Optional[LLMClient], use_llm: bool, *,
+              ai_review: bool = False, ai_recheck_pass: bool = False, ai_advice: bool = False,
+              skip_map: Optional[Dict[str, str]] = None) -> List[Finding]:
+    ctx = Context(doc, clauses, llm, use_llm, skip_map=skip_map)
     active = bool(use_llm and llm and llm.enabled)
+    cp_by_id = {cp.get("id"): cp for cp in checkpoints}
     rule_cps = [cp for cp in checkpoints if (cp.get("method") or "") != "llm"]
     sem_cps = [cp for cp in checkpoints if (cp.get("method") or "") == "llm"]
 
@@ -1163,8 +1908,10 @@ def run_audit(doc: Document, clauses: List[Clause], checkpoints: List[dict],
         else:
             findings.extend(evaluate(cp, ctx) for cp in sem_cps)
 
+    # 跨包同一事实去重（如通用包 GEN-001 与财产险包 PROP-005 都判免责章未显著提示）
+    _dedupe_highlight(findings)
+
     if active:
-        cp_by_id = {cp.get("id"): cp for cp in checkpoints}
         jobs = []
         for f in findings:
             if f.status not in (ST_MISSING, ST_REVIEW):
@@ -1183,6 +1930,13 @@ def run_audit(doc: Document, clauses: List[Clause], checkpoints: List[dict],
         if jobs:
             with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as ex:
                 list(ex.map(lambda job: _llm_post(ctx, job[0], job[1], job[2]), jobs))
+
+    if active and ai_review:
+        _ai_review_rule_findings(ctx, cp_by_id, findings)
+    if active and ai_recheck_pass:
+        _ai_recheck_pass(ctx, cp_by_id, findings)
+    if active and ai_advice:
+        _ai_advice_reviews(ctx, cp_by_id, findings)
 
     findings.sort(key=lambda f: f.sort_key())
     return findings

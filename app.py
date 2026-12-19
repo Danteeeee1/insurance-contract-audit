@@ -20,12 +20,13 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core.classify import classify_document, llm_refine, suggested_packs_for
+from core.classify import AI_ROUTE_VERSION, suggested_packs_for
+from core.engine import ST_FAIL, ST_MISSING, ST_REVIEW, summarize
 from core.llm import LLMClient
 from core.loader import load_document
 from core.ocr import engine_status
 from core.pipeline import (
-    CHANNEL_DOCX, CHANNEL_PDF, annotate_pdf_file, run_audit_file,
+    CHANNEL_DOCX, CHANNEL_PDF, annotate_pdf_file, classify_loaded, run_audit_file,
 )
 from core.registry import DATA_DIR, list_packs, load_checkpoints, load_regulations
 from core import report as report_mod
@@ -89,7 +90,8 @@ STATUS_TAG = {
 
 def load_config() -> dict:
     cfg = {
-        "llm": {"api_key": "", "base_url": "https://api.deepseek.com", "model": "deepseek-chat", "enabled": True},
+        "llm": {"api_key": "", "base_url": "https://api.deepseek.com", "model": "deepseek-chat", "enabled": True,
+                "ai_select": True, "ai_review": True, "ai_recheck_pass": True, "ai_advice": True},
         "ocr": {"dpi": 220, "force": False},
     }
     if os.path.exists(CONFIG_PATH):
@@ -108,7 +110,9 @@ def load_config() -> dict:
     return cfg
 
 
-def cfg_save_llm(api_key: str, base_url: str, model: str):
+def cfg_save_llm(api_key: str, base_url: str, model: str,
+                 ai_select: bool = True, ai_review: bool = True,
+                 ai_recheck_pass: bool = True, ai_advice: bool = True):
     data = {}
     if os.path.exists(CONFIG_PATH):
         try:
@@ -117,7 +121,9 @@ def cfg_save_llm(api_key: str, base_url: str, model: str):
         except Exception:
             data = {}
     data.setdefault("llm", {})
-    data["llm"].update({"api_key": api_key, "base_url": base_url, "model": model})
+    data["llm"].update({"api_key": api_key, "base_url": base_url, "model": model,
+                        "ai_select": bool(ai_select), "ai_review": bool(ai_review),
+                        "ai_recheck_pass": bool(ai_recheck_pass), "ai_advice": bool(ai_advice)})
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
@@ -136,9 +142,90 @@ def _load_cps(files: tuple):
     return load_checkpoints(list(files), _regs())
 
 
+@st.cache_resource(show_spinner=False)
+def _cp_meta():
+    """全部要点的编号 → 等级/标题/包（供 AI 跳过清单展示与红线/高等级跳过确认）。"""
+    cps = load_checkpoints([p["path"] for p in _packs()], _regs())
+    return {c["id"]: {"level": c.get("level", ""), "title": c.get("title", ""),
+                      "pack_id": c.get("_pack_id", "")} for c in cps}
+
+
+def _skip_map_for(res, h: str = "", allow_high: bool = False) -> dict:
+    """AI 跳过清单 → 实际生效的 {要点id: 原因}。
+
+    逐条取消（skip_cancel_{h}_{cid}）优先；红线/高等级要点须 allow_high（人工确认）才生效。
+    """
+    if res is None:
+        return {}
+    meta = _cp_meta()
+    out = {}
+    for x in (getattr(res, "skip_checkpoints", None) or []):
+        cid = x.get("id")
+        if not cid:
+            continue
+        if h and st.session_state.get(f"skip_cancel_{h}_{cid}"):
+            continue
+        lvl = (meta.get(cid) or {}).get("level", "")
+        if lvl in ("红线", "高") and not allow_high:
+            continue
+        out[cid] = x.get("reason", "")
+    return out
+
+
+def _refresh_result(r: dict) -> None:
+    """采纳 AI 预审建议后刷新汇总、意见书、台账与已生成的批注版。"""
+    findings = r["findings"]
+    r["summary"] = summarize(findings)
+    meta = dict(r.get("meta") or {})
+    ai_st = r.setdefault("ai_stats", {})
+    adv_n = sum(1 for f in findings if getattr(f, "ai_advised", False))
+    adv_ok = sum(1 for f in findings if getattr(f, "advice_applied", False))
+    ai_st["advised"] = adv_n
+    ai_st["advice_adopted"] = adv_ok
+    if adv_n:
+        meta["ai_advice"] = (f"AI 预审需人工确认项：建议 {adv_n} 条，已采纳 {adv_ok} 条"
+                             if adv_ok else f"AI 预审需人工确认项：建议 {adv_n} 条（待人工采纳/驳回）")
+    r["meta"] = meta
+    r["md"] = report_mod.to_markdown(r["doc"], findings, r["summary"], meta)
+    r["csv"] = report_mod.to_csv_bytes(findings, meta)
+    an = r.get("annot") or {}
+    if an.get("data") and r.get("channel") == CHANNEL_PDF and r.get("path"):
+        opts = r.get("annot_opts") or {}
+        sts = (ST_FAIL, ST_MISSING, ST_REVIEW) if opts.get("with_review") else (ST_FAIL, ST_MISSING)
+        try:
+            r["annot"] = annotate_pdf_file(r["path"], r, statuses=sts,
+                                           include_passed=bool(opts.get("include_passed")))
+        except Exception as exc:
+            r["annot"] = dict(an)
+            r["annot"]["error"] = f"{type(exc).__name__}: {exc}"
+
+
+def _adopt_advice(r: dict, f, sug: str) -> None:
+    """采纳 AI 预审建议：改状态、前置引文锚点、追加说明，并刷新导出。"""
+    adv = getattr(f, "ai_advice", None) or {}
+    ev = adv.get("evidence") or {}
+    if ev:
+        rest = [e for e in (f.evidence or []) if e != ev]
+        f.evidence = [ev] + rest[:2]
+    f.status = sug
+    f.advice_applied = True
+    f.llm_assisted = True
+    try:
+        f.confidence = float(adv.get("confidence") or 0.6)
+    except Exception:
+        f.confidence = 0.6
+    f.anchor_kind = adv.get("anchor_kind") or f.anchor_kind
+    quote = str(adv.get("quote") or "")
+    f.detail = (f.detail or "") + (
+        f"（已采纳 AI 预审建议，改判为{sug}：{adv.get('reason') or '—'}"
+        + (f"；原文：{quote[:100]}" if quote else "") + "）")
+    _refresh_result(r)
+
+
 _SRC_LABEL = {
     "rule": "自动识别（规则）",
     "rule+llm": "自动识别（规则+模型复核）",
+    "rule+ai": "自动识别（规则+AI）",
     "manual": "人工确认/选定",
 }
 
@@ -147,34 +234,38 @@ def _file_hash(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest()[:16]
 
 
-def _classify_upload(uf, dpi: int, force_ocr: bool, llm=None, llm_tag: str = "off"):
-    """上传文件 → (内容哈希, ClassifyResult)。按内容哈希缓存在 session_state，避免每次重跑都解析/OCR。
+def _classify_upload(uf, dpi: int, force_ocr: bool, llm=None, llm_tag: str = "off",
+                     ai_select: bool = False, progress=None):
+    """上传文件 → (内容哈希, ClassifyResult)。按「内容哈希 + 识别参数 + 模型」缓存，避免重复解析/OCR。
 
-    低置信且开启了模型时做一次受约束复核（core.classify.llm_refine）；失败时规则结果原样返回。
+    缓存同时保存解析后的 Document，审查阶段直接复用（扫描件/图片不再二次 OCR，耗时减半）。
+    低置信且开启了模型时做一次受约束复核（core.classify.llm_refine）；开启“AI 参与选包”时由
+    core.classify.ai_route 复核业务包与适用性（校验/引文回验失败自动退回规则结果）。
     """
     data = uf.getvalue()
     h = _file_hash(data)
+    tag = f"{llm_tag}|dpi{dpi}|ocr{int(bool(force_ocr))}"
     cache = st.session_state.setdefault("route_cache", {})
     ent = cache.get(h)
-    if ent is None or ent.get("llm_tag") != llm_tag:
+    if ent is None or ent.get("tag") != tag:
         tmp = os.path.join(tempfile.gettempdir(), f"ia_cls_{h}_{os.path.basename(uf.name)}")
         with open(tmp, "wb") as f:
             f.write(data)
         try:
-            doc = load_document(tmp, dpi=dpi, force_ocr=force_ocr)
-            res = classify_document(doc)
-            if llm is not None and getattr(llm, "enabled", False) \
-                    and res.gate == "合同" and res.confidence == "低":
-                res = llm_refine(res, (res.evidence or {}).get("zone", ""), llm)
+            doc = load_document(tmp, dpi=dpi, force_ocr=force_ocr, progress=progress)
+            res = classify_loaded(doc, llm=llm, ai_select=ai_select)
         finally:
             try:
                 os.remove(tmp)
             except OSError:
                 pass
-        cache[h] = {"llm_tag": llm_tag, "result": res}
-        # 结果变化 → 重置该文件的选包与确认状态
-        for k in (f"route_packs_{h}", f"route_ok_{h}"):
-            st.session_state.pop(k, None)
+        cache[h] = {"tag": tag, "llm_tag": llm_tag, "result": res, "doc": doc}
+        # 结果变化 → 重置该文件的选包、确认与 AI 跳过状态
+        for k in list(st.session_state.keys()):
+            ks = str(k)
+            if ks in (f"route_packs_{h}", f"route_ok_{h}", f"route_override_{h}", f"skip_ok_{h}") \
+                    or ks.startswith(f"skip_cancel_{h}_"):
+                st.session_state.pop(k, None)
     return h, cache[h]["result"]
 
 
@@ -270,10 +361,13 @@ with st.sidebar:
         annotate_on = st.checkbox("输出批注版（原件不动，另存副本）", value=True,
                                   help="在原件副本上逐条框选命中条款 + 页边便签（含结论/依据/修改建议），"
                                        "文首置顶「预审批注摘要」页；可用阅读器「注释」面板逐条采纳或删除。")
+        annotate_review = st.checkbox("同时批注「需人工确认」项", value=False, disabled=not annotate_on,
+                                      help="默认只框选“不合规 + 疑似缺失”（需人工确认仍写入摘要清单）；"
+                                           "勾选后一并框出（含相关条款锚点）。")
         annotate_all = st.checkbox("连「通过」项也批注", value=False, disabled=not annotate_on,
-                                   help="默认只批注不合规、疑似缺失、需人工确认三类，避免整页都是框。")
+                                   help="默认只批注不合规、疑似缺失；一般无需勾选。")
     else:
-        force_ocr, dpi, annotate_on, annotate_all = False, 220, False, False
+        force_ocr, dpi, annotate_on, annotate_all, annotate_review = False, 220, False, False, False
         st.markdown("### Word 文档解析（DOCX 通道）")
         st.caption("直接读取段落、表格单元格与 numbering.xml 自动编号（如“第四条”“1、”），按「段落号 + 字符区间」锚定，"
                    "不依赖 OCR 与页码。批注版 DOCX 由 T2（core.annotate_docx）接入；"
@@ -283,20 +377,85 @@ with st.sidebar:
     st.markdown("### 大模型（可选）")
     use_llm = st.toggle("启用语义审查", value=bool(cfg["llm"].get("enabled", True)),
                         help="关闭后仅为规则引擎结果，语义类要点自动转为人工确认。")
+    ai_select_on = st.toggle(
+        "AI 参与选包与适用性判断",
+        value=bool(cfg["llm"].get("ai_select", True)),
+        disabled=(not use_llm) or (not auto_mode),
+        help="在规则推荐基础上，由模型阅读合同名称区/正文与要点包清单，核定适用业务包（纠正错选、多选、漏选），"
+             "并列出因产品形态/险种不适用而跳过的个别要点；输出须通过引文回验，且 AI 调整后仍须人工确认。"
+             "仅「自动识别」选包方式生效，模型不可用时自动退回规则结果。",
+    )
+    ai_review_on = st.toggle(
+        "AI 复核规则结论（降低误报）",
+        value=bool(cfg["llm"].get("ai_review", True)),
+        disabled=not use_llm,
+        help="对规则引擎判出的“不合规/疑似缺失”再由模型对照原文逐条复核：只有给出可回验原文"
+             "（numeric 还需回验数值）才改判为通过/不适用/需人工确认，否则维持规则结论。",
+    )
+    ai_recheck_on = st.toggle(
+        "AI 反查规则通过项（降低漏报）",
+        value=bool(cfg["llm"].get("ai_recheck_pass", True)),
+        disabled=not use_llm,
+        help="对“红线/高”等级且规则判“通过”的可机检要点（numeric / keyword_absent / pair_conflict）做反向抽检："
+             "只有给出可回验引文且命中要点要件才升级；高等级改判为不合规，红线项转需人工确认。",
+    )
+    ai_advice_on = st.toggle(
+        "AI 预审需人工确认项",
+        value=bool(cfg["llm"].get("ai_advice", True)),
+        disabled=not use_llm,
+        help="对最终仍为“需人工确认”的要点（不含排版显著性/数值类）生成 AI 预审建议：建议结论 + 置信度 + 原文引文；"
+             "不会自动生效，结果卡中可逐条「采纳 / 驳回」，采纳后才更新结论、意见书与台账。",
+    )
+    ai_select_eff = bool(use_llm and auto_mode and ai_select_on)
+    ai_review_eff = bool(use_llm and ai_review_on)
+    ai_recheck_eff = bool(use_llm and ai_recheck_on)
+    ai_advice_eff = bool(use_llm and ai_advice_on)
+    if use_llm:
+        st.caption(
+            "AI 增强：" + ("参与选包（生效）" if ai_select_eff else "参与选包（手动模式下不生效）")
+            + (" · 规则结论复核" if ai_review_eff else " · 规则结论复核（关）")
+            + (" · 通过项反查" if ai_recheck_eff else " · 通过项反查（关）")
+            + (" · 人工项预审" if ai_advice_eff else " · 人工项预审（关）")
+        )
+    else:
+        st.caption("未启用大模型：仅规则引擎结果，语义类要点转人工确认。")
     api_key = st.text_input("DeepSeek API Key", value=cfg["llm"].get("api_key", ""), type="password",
                             help="仅保存在本机 config.yaml，不会上传到第三方。")
     with st.expander("模型参数", expanded=False):
         base_url = st.text_input("Base URL", value=cfg["llm"].get("base_url", "https://api.deepseek.com"),
                                  key="base_url_input")
         model = st.text_input("模型名", value=cfg["llm"].get("model", "deepseek-chat"), key="model_input")
-        if st.button("保存到本机配置", use_container_width=True):
-            cfg_save_llm(api_key, base_url, model)
+        c_save, c_test = st.columns(2)
+        if c_save.button("保存到本机配置", use_container_width=True):
+            cfg_save_llm(api_key, base_url, model, ai_select_on, ai_review_on, ai_recheck_on, ai_advice_on)
             st.success("已保存到 config.yaml")
+        if c_test.button("测试 API 连接", use_container_width=True, key="test_llm_btn",
+                         help="向当前 Base URL 发送一次最小请求（max_tokens=5，不发送合同内容），"
+                              "验证 API 地址、Key 与模型名是否可用"):
+            if not (api_key or "").strip():
+                st.warning("请先填写 API Key 再测试连接。")
+            else:
+                with st.spinner("正在测试 API 连接…"):
+                    try:
+                        _tc = LLMClient(api_key=api_key, base_url=base_url, model=model).test_connection()
+                    except Exception as exc:
+                        _tc = {"ok": False, "message": f"{type(exc).__name__}: {exc}", "endpoint": ""}
+                if _tc.get("ok"):
+                    st.success(f"连接成功：{_tc.get('model')}（{_tc.get('latency_ms', 0)} ms）｜{_tc.get('message')}")
+                else:
+                    st.error(f"连接失败：{_tc.get('message')}")
+                if _tc.get("endpoint"):
+                    st.caption(f"测试地址：{_tc['endpoint']}（本次测试不保存配置；如需长期生效请点「保存到本机配置」）")
     st.markdown("---")
     ocr_state = engine_status()
     st.caption(
-        f"OCR 引擎：{'可用' if ocr_state['available'] else '不可用'}（{ocr_state['backend']}）"
+        f"OCR 引擎：{'可用' if ocr_state['available'] else '不可用'}（{ocr_state['backend']}"
+        + (f"，{ocr_state['threads']} 线程防自旋" if ocr_state.get("threads") else "")
+        + (f"，单页超时 {ocr_state['timeout_sec']:.0f}s 自动跳过" if ocr_state.get("timeout_sec") else "")
+        + "）"
     )
+    if ocr_state.get("stalled") or ocr_state.get("last_error"):
+        st.caption(f"OCR 最近异常：{ocr_state.get('last_error') or '引擎已挂起'}（已自动跳过 OCR 并退回文本层，可重新运行或重启服务恢复）")
     if not ocr_state["available"]:
         st.warning("OCR 依赖未就绪，扫描件将无法识别。请执行：pip install rapidocr-onnxruntime")
     st.caption("解析、OCR、规则判定均在本机完成，断网可用。")
@@ -328,16 +487,27 @@ with tab_run:
 
     # ---- 自动模式：上传即识别 → 逐份结果卡（选包可增删；低置信/非合同须确认）
     auto_ready = True
-    llm_cls, llm_tag = None, "off"
+    llm_aux = LLMClient(api_key=api_key, base_url=base_url, model=model) \
+        if (use_llm and (api_key or "").strip()) else None
+    llm_tag = (f"{base_url}|{model}|sel{int(ai_select_eff)}|{AI_ROUTE_VERSION}" if llm_aux is not None else "off")
     if auto_mode and uploaded:
-        if use_llm and (api_key or "").strip():
-            llm_cls = LLMClient(api_key=api_key, base_url=base_url, model=model)
-            llm_tag = f"{base_url}|{model}"
-        st.markdown("#### ① 识别与选包（逐份确认）")
-        st.caption("规则识别只看文档开头名称区（PDF 取首页文本，Word 取开头文本；先剥离机构名）+ 正文词频佐证；"
-                   "低置信 / 非合同 / 混合类型不预选业务包，须人工点选并勾选确认。")
+        if ai_select_eff:
+            st.markdown("#### ① 识别与选包（AI 参与，逐份确认）")
+            st.caption("规则识别看名称区 + 正文词频；AI 再读名称区/正文摘录与要点包清单核定业务包（纠正错选/多选/漏选），"
+                       "并标出因产品形态/险种不适用而跳过的要点。AI 调整后置信度降为「中」，须勾选确认后才会审查；"
+                       "引文回验不通过或模型不可用时自动退回规则结果。")
+        else:
+            st.markdown("#### ① 识别与选包（逐份确认）")
+            st.caption("规则识别只看文档开头名称区（PDF 取首页文本，Word 取开头文本；先剥离机构名）+ 正文词频佐证；"
+                       "低置信 / 非合同 / 混合类型不预选业务包，须人工点选并勾选确认。"
+                       "（侧栏开启“AI 参与选包与适用性判断”可让模型复核选包）")
         for uf in uploaded:
-            h, res = _classify_upload(uf, dpi, force_ocr, llm_cls, llm_tag)
+            cph = st.empty()
+            h, res = _classify_upload(
+                uf, dpi, force_ocr, llm_aux, llm_tag, ai_select_eff,
+                progress=lambda done, total, msg, _n=uf.name: cph.info(
+                    f"识别中：{_n}｜{msg}" + (f"（{done}/{total}）" if total > 1 else "")))
+            cph.empty()
             wk, ok_key = f"route_packs_{h}", f"route_ok_{h}"
             if wk not in st.session_state:
                 st.session_state[wk] = list(res.packs)
@@ -356,6 +526,9 @@ with tab_run:
                 if b_labels:
                     extra = f"（主类型：{stem_label.get(res.primary, res.primary)}）" if len(b_labels) > 1 else ""
                     st.markdown(f"识别结果：**{' + '.join(b_labels)}**{extra}")
+                elif res.gate == "合同" and res.packs:
+                    g_labels = [stem_label.get(os.path.splitext(p)[0], p) for p in res.packs]
+                    st.markdown(f"识别结果：**仅通用包（{' + '.join(g_labels)}）**，不附加业务包（可人工增选）")
                 else:
                     st.markdown("识别结果：**未自动选定业务包**（见下方依据，请人工选包）")
                 bits = []
@@ -370,8 +543,36 @@ with tab_run:
                     bits.append("规则：" + ",".join(rules))
                 if bits:
                     st.caption(" ｜ ".join(bits))
-                for note in ((res.evidence or {}).get("notes") or [])[:2]:
+                for note in ((res.evidence or {}).get("notes") or [])[:4]:
                     st.caption("· " + note)
+                ai_info = (res.evidence or {}).get("ai") or {}
+                if ai_info:
+                    if ai_info.get("ok"):
+                        ai_packs = "、".join(stem_label.get(p, p) for p in (ai_info.get("packs") or [])) or "仅通用包"
+                        chg = "已调整，须确认" if ai_info.get("changed") else "与规则一致"
+                        ev_tip = f" ｜ 依据：{str(ai_info.get('evidence') or '')[:60]}" if ai_info.get("evidence") else ""
+                        st.caption(f"AI 选包（{chg}）：{ai_packs} ｜ {ai_info.get('reason') or '—'}{ev_tip}")
+                        sk = res.skip_checkpoints or []
+                        if sk:
+                            meta_sk = _cp_meta()
+                            high_sk = [x for x in sk if (meta_sk.get(x["id"]) or {}).get("level") in ("红线", "高")]
+                            with st.expander(f"AI 跳过要点（{len(sk)} 条，可逐条取消）", expanded=bool(high_sk)):
+                                st.caption("勾选“取消跳过”后，该要点不按 AI 跳过处理，仍由规则引擎与适用性矩阵判定；"
+                                           "红线/高等级要点须确认后才生效，否则也会由规则判定。")
+                                for x in sk:
+                                    m = meta_sk.get(x["id"]) or {}
+                                    lv = m.get("level", "")
+                                    st.checkbox(
+                                        f"取消跳过：{x['id']}｜{lv or '—'}｜{m.get('title', '')} —— {x.get('reason', '')}",
+                                        key=f"skip_cancel_{h}_{x['id']}")
+                            if high_sk:
+                                st.warning(f"AI 建议跳过 {len(high_sk)} 条红线/高等级要点（"
+                                           + "、".join(x["id"] for x in high_sk[:6])
+                                           + ("…" if len(high_sk) > 6 else "")
+                                           + "）；未经人工确认前不生效，将由规则重新判定。")
+                                st.checkbox("我已核对理由，确认跳过上述红线/高等级要点", key=f"skip_ok_{h}")
+                    else:
+                        st.caption(f"AI 选包未采纳：{ai_info.get('error') or '模型未返回有效结果'}（已退回规则结果）")
                 alts = res.alternatives or []
                 if alts and res.needs_confirm:
                     st.caption("候选（点击填入「通用包 + 该业务包」）：")
@@ -388,12 +589,22 @@ with tab_run:
                     "本文件适用要点包（可增删；通用包可取消）", options=pack_files,
                     format_func=lambda x: pack_map[x], key=wk,
                 )
+                _sel_now = list(st.session_state.get(wk) or [])
+                if res.gate == "合同" and res.packs and set(_sel_now) != set(res.packs):
+                    st.warning("所选要点包与自动识别结果不一致（识别结果："
+                               + "、".join(stem_label.get(os.path.splitext(x)[0], x) for x in res.packs)
+                               + "）。如为有意改选，请勾选确认。")
+                    st.checkbox("我已核对，确认按当前所选要点包审查（与自动识别结果不一致）",
+                                key=f"route_override_{h}")
                 if res.needs_confirm:
-                    st.checkbox("我已核对依据并确认该文件的选包（低置信 / 非合同 / 追加包须人工确认）", key=ok_key)
+                    st.checkbox("我已核对依据并确认该文件的选包（低置信 / 非合同 / 追加包 / AI 调整须人工确认）", key=ok_key)
             sel_now = list(st.session_state.get(wk) or [])
             if not sel_now:
                 auto_ready = False
             if res.needs_confirm and not st.session_state.get(ok_key):
+                auto_ready = False
+            if (res.gate == "合同" and res.packs and set(sel_now) != set(res.packs)
+                    and not st.session_state.get(f"route_override_{h}")):
                 auto_ready = False
 
     c1, c2, c3 = st.columns([1.2, 1, 3])
@@ -428,10 +639,18 @@ with tab_run:
             for nm in pick:
                 p = os.path.join(SAMPLE_DIR, nm)
                 if auto_mode:
-                    doc0 = load_document(p, dpi=dpi, force_ocr=force_ocr)
-                    res0 = classify_document(doc0)
+                    ph0 = st.empty()
+                    try:
+                        doc0 = load_document(
+                            p, dpi=dpi, force_ocr=force_ocr,
+                            progress=lambda done, total, msg, _n=nm: ph0.info(
+                                f"识别中：{_n}｜{msg}" + (f"（{done}/{total}）" if total > 1 else "")))
+                    finally:
+                        ph0.empty()
+                    res0 = classify_loaded(doc0, llm=llm_aux, ai_select=ai_select_eff)
                     files0 = list(res0.packs) or [f for f in ("common.yaml", "critical_illness.yaml") if f in pack_map]
                     plans.append({"name": nm, "path": p, "files": files0, "route": res0,
+                                  "skip": _skip_map_for(res0), "doc": doc0,
                                   "source": res0.source if files0 == list(res0.packs) else "manual"})
                 else:
                     plans.append({"name": nm, "path": p, "files": list(sel_packs), "route": None, "source": "manual"})
@@ -440,9 +659,11 @@ with tab_run:
             p = os.path.join(docx_dir, nm)
             if auto_mode:
                 doc0 = load_document(p)
-                res0 = classify_document(doc0)
+                res0 = classify_loaded(doc0, llm=llm_aux, ai_select=ai_select_eff)
                 files0 = list(res0.packs) or [f for f in ("bank_general.yaml", "bank_loan.yaml") if f in pack_map]
                 plans.append({"name": nm, "path": p, "files": files0, "route": res0,
+                              "skip": {x["id"]: x.get("reason", "") for x in (res0.skip_checkpoints or [])},
+                              "doc": doc0,
                               "source": res0.source if files0 == list(res0.packs) else "manual"})
             else:
                 plans.append({"name": nm, "path": p, "files": list(sel_packs), "route": None, "source": "manual"})
@@ -457,10 +678,12 @@ with tab_run:
                 res = ent["result"]
                 files = list(st.session_state.get(f"route_packs_{h}") or res.packs or [])
                 src = res.source if files == list(res.packs) else "manual"
+                skip = _skip_map_for(res, h, allow_high=bool(st.session_state.get(f"skip_ok_{h}")))
                 tmp = os.path.join(tempfile.gettempdir(), f"ia_{int(time.time() * 1000)}_{uf.name}")
                 with open(tmp, "wb") as f:
                     f.write(data)
-                plans.append({"name": uf.name, "path": tmp, "files": files, "route": res, "source": src})
+                plans.append({"name": uf.name, "path": tmp, "files": files, "route": res,
+                              "source": src, "skip": skip, "doc": ent.get("doc")})
         else:
             for uf in uploaded:
                 tmp = os.path.join(tempfile.gettempdir(), f"ia_{int(time.time() * 1000)}_{uf.name}")
@@ -501,8 +724,18 @@ with tab_run:
                 try:
                     cps = _load_cps(tuple(files))
                     prog.progress((i + 0.55) / len(plans), text=f"审查中：{name}")
+
+                    def _on_ocr(done, total, msg, _i=i, _n=len(plans), _name=name):
+                        frac = (_i + 0.05 + 0.45 * (done / max(1, total))) / _n
+                        prog.progress(min(frac, (_i + 0.5) / _n), text=f"{_name}：{msg}")
+
                     r = run_audit_file(path, cps, name=name, dpi=dpi, force_ocr=force_ocr,
-                                       llm=llm, use_llm=bool(llm and llm.enabled), meta_extra=meta_extra)
+                                       llm=llm, use_llm=bool(llm and llm.enabled), meta_extra=meta_extra,
+                                       ai_review=bool(llm and llm.enabled and ai_review_eff),
+                                       ai_recheck_pass=bool(llm and llm.enabled and ai_recheck_eff),
+                                       ai_advice=bool(llm and llm.enabled and ai_advice_eff),
+                                       skip_checkpoints=plan.get("skip"),
+                                       doc=plan.get("doc"), progress=_on_ocr)
                 except Exception as exc:  # 单文件失败不中断其他文件
                     st.warning(f"{name} 审查失败（已跳过，不影响其他文件）：{type(exc).__name__}: {exc}")
                     continue
@@ -511,7 +744,9 @@ with tab_run:
                 if r["channel"] == CHANNEL_PDF and annotate_on:
                     prog.progress((i + 0.85) / len(plans), text=f"生成批注版 PDF：{name}")
                     try:
-                        annot = annotate_pdf_file(path, r, include_passed=annotate_all)
+                        _sts = ((ST_FAIL, ST_MISSING, ST_REVIEW) if annotate_review
+                                else (ST_FAIL, ST_MISSING))
+                        annot = annotate_pdf_file(path, r, statuses=_sts, include_passed=annotate_all)
                     except Exception as exc:  # 批注失败不阻断审查结论输出
                         annot = {"data": None, "stat": None,
                                  "error": f"{type(exc).__name__}: {exc}"}
@@ -519,6 +754,7 @@ with tab_run:
                 results.append(
                     {
                         "name": name,
+                        "path": path,
                         "channel": r["channel"],
                         "doc": r["doc"],
                         "clauses": r["clauses"],
@@ -526,16 +762,22 @@ with tab_run:
                         "summary": r["summary"],
                         "md": r["md"],
                         "csv": r["csv"],
+                        "meta": r.get("meta") or {},
                         "elapsed": r["elapsed"],
                         "llm_error": r["llm_error"],
                         "used_llm": r["used_llm"],
+                        "ai_stats": r.get("ai_stats") or {},
                         "annot": annot,
+                        "annot_opts": {"with_review": bool(annotate_review),
+                                       "include_passed": bool(annotate_all)},
                         "route": {
                             "type": type_label, "confidence": conf, "source": src_label,
                             "files": list(files),
                             "domain": route.domain if route is not None else "",
                             "gate": route.gate if route is not None else "",
-                            "notes": ((route.evidence or {}).get("notes") or [])[:3] if route is not None else [],
+                            "notes": ((route.evidence or {}).get("notes") or [])[:4] if route is not None else [],
+                            "skip_items": list(route.skip_checkpoints or []) if route is not None else [],
+                            "skip_applied": dict(plan.get("skip") or {}),
                         },
                     }
                 )
@@ -543,7 +785,8 @@ with tab_run:
             rb[channel] = results
             st.session_state["results_by_channel"] = rb
             if llm and llm.last_error:
-                st.warning(f"大模型调用存在异常：{llm.last_error}（相关要点已转为人工确认）")
+                st.warning(f"大模型调用存在异常：{llm.last_error}"
+                           f"（未完成的语义判定/复核已保留为人工确认或规则结论，不影响其余结论）")
 
     rb = st.session_state.get("results_by_channel")
     results = (rb.get(channel) if isinstance(rb, dict) else None) or []
@@ -566,14 +809,37 @@ with tab_run:
         else:
             form_txt = (f'形态：{"扫描件 OCR（" + str(doc.ocr_pages) + " 页）" if doc.used_ocr else "电子文本 PDF"}'
                         f' ｜ 页数：{doc.page_count} ｜ 条款：{len(r["clauses"])} 条')
+        ai_st = r.get("ai_stats") or {}
+        ai_parts = []
+        if ai_st.get("reviewed"):
+            ai_parts.append(f'AI 复核规则结论：{ai_st.get("reviewed", 0)} 条（改判误报 {ai_st.get("overturned", 0)} 条）')
+        if ai_st.get("upgraded"):
+            ai_parts.append(f'AI 反查通过项：升级 {ai_st["upgraded"]} 条')
+        if ai_st.get("advised"):
+            ai_parts.append(f'AI 预审人工项：建议 {ai_st["advised"]} 条（已采纳 {ai_st.get("advice_adopted", 0)} 条）')
+        if ai_st.get("skipped"):
+            ai_parts.append(f'AI 判不适用 {ai_st["skipped"]} 条')
+        ai_txt = (" ｜ " + "；".join(ai_parts)) if ai_parts else ""
         st.markdown(
             f'<div class="small-note">{form_txt}'
             f' ｜ 耗时：{r["elapsed"]}s'
-            f' ｜ 审查方式：规则引擎{" + 大模型语义辅助" if r.get("used_llm") else "（纯离线）"}{route_txt}</div>',
+            f' ｜ 审查方式：规则引擎{" + 大模型语义辅助" if r.get("used_llm") else "（纯离线）"}'
+            f'{route_txt}{ai_txt}</div>',
             unsafe_allow_html=True,
         )
         for note in rt.get("notes") or []:
             st.caption("识别说明：" + note)
+        skip_items = rt.get("skip_items") or []
+        if skip_items:
+            skip_ok = rt.get("skip_applied") or {}
+            meta_sk = _cp_meta()
+            with st.expander(f"AI 跳过清单（共 {len(skip_items)} 条，实际跳过 {len(skip_ok)} 条；可审计）",
+                             expanded=False):
+                for x in skip_items:
+                    cid = x.get("id", "")
+                    m = meta_sk.get(cid) or {}
+                    state = "已跳过" if cid in skip_ok else "未跳过（未经确认/已取消，由规则判定）"
+                    st.caption(f"{state} ｜ {cid}｜{m.get('level', '—')}｜{m.get('title', '')} —— {x.get('reason', '')}")
         for note in doc.notes:
             st.caption(note)
 
@@ -616,11 +882,15 @@ with tab_run:
             st.warning(f"批注版生成失败（审查结论不受影响）：{an['error']}")
         elif an.get("stat"):
             st_annot = an["stat"]
+            review_txt = (
+                f"需人工确认已框选 {st_annot['anchored_review']}/{st_annot['total_review']} 项，"
+                if (r.get("annot_opts") or {}).get("with_review") else
+                f"需人工确认 {st_annot['total_review']} 项仅在摘要清单列出（未框选、侧栏可勾选一并批注），"
+            )
             st.caption(
                 f"批注版：{st_annot['n_box']} 处框选 + {st_annot['n_note']} 条页边便签，"
                 f"覆盖 {st_annot['n_finding']} 个要点；文首置顶摘要 {st_annot['summary_pages']} 页"
-                f"（侧栏可跳转，原件页码已同步标注为 P原页），"
-                f"需人工确认已锚定原文 {st_annot['anchored_review']}/{st_annot['total_review']} 项，"
+                f"（侧栏可跳转，原件页码已同步标注为 P原页），{review_txt}"
                 f"疑似缺失已锚定 {st_annot['anchored_missing']}/{st_annot['total_missing']} 项；"
                 f"原件未作任何修改。（{st_annot['size'] / 1024:.0f} KB）"
             )
@@ -658,7 +928,42 @@ with tab_run:
                         )
                 if f.suggestion:
                     st.markdown(f"**修改建议**：{f.suggestion}")
-                st.caption(f"判定方法：{f.method} ｜ 置信度：{f.confidence:.2f} ｜ 要点包：{f.pack}")
+                adv = getattr(f, "ai_advice", None) or {}
+                adv_sug = adv.get("suggested_status")
+                if getattr(f, "advice_applied", False):
+                    st.caption(f"已采纳 AI 预审建议：改判为 {f.status}"
+                               f"（建议置信度 {float(adv.get('confidence', 0)):.2f}，可驳回请重新审查）")
+                elif f.status == "需人工确认" and adv_sug:
+                    if adv_sug != "需人工确认":
+                        _adv_conf = float(adv.get("confidence", 0) or 0)
+                        if f.cid in (r.get("advice_rejected") or set()):
+                            st.caption("已驳回 AI 预审建议，维持需人工确认。")
+                        elif _adv_conf < 0.6:
+                            st.caption(f"AI 预审倾向：{adv_sug}，但置信度仅 {_adv_conf:.2f}（偏低），仅作提示，仍请人工确认"
+                                       + (f"｜{adv.get('reason')}" if adv.get("reason") else ""))
+                        else:
+                            st.info(f"AI 预审建议：{adv_sug}（置信度 {_adv_conf:.2f}）"
+                                    f"｜{adv.get('reason') or '—'}")
+                            if adv.get("quote"):
+                                st.markdown(f'<div class="quote">引文：{str(adv.get("quote"))[:300]}</div>',
+                                            unsafe_allow_html=True)
+                            if adv.get("evidence"):
+                                st.caption(f"建议锚点：{report_mod.evidence_loc(adv['evidence'])}")
+                            b_ok, b_no = st.columns(2)
+                            if b_ok.button(f"采纳建议 → {adv_sug}", key=f"adv_ok_{r['name']}_{f.cid}",
+                                           use_container_width=True):
+                                _adopt_advice(r, f, adv_sug)
+                                st.rerun()
+                            if b_no.button("驳回建议", key=f"adv_no_{r['name']}_{f.cid}",
+                                           use_container_width=True):
+                                r.setdefault("advice_rejected", set()).add(f.cid)
+                                st.rerun()
+                    else:
+                        st.caption(f"AI 预审：仍建议人工确认（置信度 {float(adv.get('confidence', 0)):.2f}）"
+                                   + (f"｜{adv.get('reason')}" if adv.get("reason") else ""))
+                st.caption(f"判定方法：{f.method} ｜ 置信度：{f.confidence:.2f} ｜ 要点包：{f.pack}"
+                           + (" ｜ AI 反查升级" if getattr(f, "ai_upgraded", False) else "")
+                           + (" ｜ 已采纳 AI 预审" if getattr(f, "advice_applied", False) else ""))
 
         with st.expander("查看解析出的条款结构与识别文本（核对原文用）"):
             st.dataframe(
@@ -822,34 +1127,47 @@ with tab_about:
 | PDF / 图片通道 | `.pdf`、`.png/.jpg/.bmp/.tif/...` | 文本层（页码 + 坐标框）或本地 OCR；批注版 PDF 在**副本**上框选命中条款并加页边便签、文首置顶摘要页，原件不动 | 预审意见书 Markdown、审查台账 CSV、**批注版 PDF** |
 | Word 文档通道（DOCX） | `.docx` | `core/loader_docx.py`：正文段落、表格单元格（块地址 `tbl:表序:行:列`）、`numbering.xml` 自动编号还原（如“第四条”“1、”）；锚点 = 段落号 `para_idx` + 字符区间 `[char_start, char_end)`，表格内段落同样可锚 | 预审意见书 Markdown、审查台账 CSV；批注版 DOCX 由 T2（`core.annotate_docx`）接入，出口已预留 |
 
-**面向平台插件的分层**：`core/pipeline.py` 是统一入口（`detect_channel / classify_file / run_audit_file / annotate_pdf_file`），不依赖 Streamlit、不持有界面状态；`app.py` 只是两条通道的薄界面。后期嵌入对方平台时，宿主后端或插件直接调用 `core.pipeline` 即可，两条通道的解析、锚点与导出互不耦合。
+**面向平台插件的分层**：`core/pipeline.py` 是统一入口（`classify_loaded / classify_file / run_audit_file / annotate_pdf_file`），不依赖 Streamlit、不持有界面状态；`app.py` 只是两条通道的薄界面。后期嵌入对方平台时，宿主后端或插件直接调用 `core.pipeline` 即可，两条通道的解析、锚点与导出互不耦合；AI 增强同样通过参数开关（`ai_select` / `ai_review` / `ai_recheck_pass` / `ai_advice` / `skip_checkpoints`），不绑界面。
 
 **工作流**：选择通道（PDF / 图片 或 Word）→ 上传 → 自动识别合同类型并推荐要点包（逐份确认，可改选；也可在侧栏切到「手动指定」）→ 解析（PDF 判字层/扫描件；DOCX 还原段落/表格/编号）
-→ 条款切分（章—条结构，保留锚点：PDF 页码+坐标，DOCX 段落号+字符区间）→ 逐要点判定 → 结论锚定原文 + 标注依据 → 人工复核 → 导出。
+→ 条款切分（章—条结构，保留锚点：PDF 页码+坐标，DOCX 段落号+字符区间）→ 逐要点判定（规则 + 要点 `applies_to` 适用性矩阵 + 可选 AI 复核/反查/预审）→ 结论锚定原文 + 标注依据 → 人工复核（可采纳/驳回 AI 预审建议）→ 导出。
 
 **类型识别与自动选包**（`core/classify.py` + `data/contract_types.yaml`）
 1. 门控：先判断是不是合同（自指词密度与占比）；判例、监管文书、费率公告等不推荐包，需手动选。
 2. 判域：首页名称区命中保险/银行类型模式；无命中时按域特征词（≥3 种且 ≥2× 次域）。双域 → 混合，不自动组合。
 3. 类型：名称区优先（最右中心词为主类型，可带附加类型），正文词频只做排序、冲突检测与兜底；借款合同含独立担保专章才追加担保包。
-4. 不硬猜：低置信 / 非合同 / 混合 / 未知 → 不预选业务包，必须人工点选并确认后才能开始审查；开启模型时可对低置信做一次受约束复核（引文须逐字回传验真）。
-5. 意见书与台账记录合同类型、置信度、识别方式（规则 / 规则+模型 / 人工改选）。
+4. 不硬猜：低置信 / 非合同 / 混合 / 未知 → 不预选业务包，必须人工点选并确认后才能开始审查。
+5. 意见书与台账记录合同类型、置信度、识别方式（规则 / 规则+AI / 人工改选）。
+
+**AI 增强（侧栏「大模型（可选）」里的四个开关，默认开；关闭后退回纯规则）**
+- **AI 参与选包与适用性判断**（仅「自动识别」模式生效）：把名称区、正文摘录与全部要点包目录（业务包定义 + 要点标题）交给模型，在规则结果基础上核定适用业务包（可纠正错选、多选、漏选，如车险只选 `auto` 不再带财产包；借记卡章程/开户协议只带 `bank_general`），并可列出**因产品形态/险种不适用而跳过的个别要点**。输出必须通过校验：包 id 必须在目录内、跳过要点必须属于最终选中包、`evidence` 必须逐字来自名称区/正文摘录；任一失败或模型不可用 → 自动退回规则结果。AI 结论与规则不一致时置信度降为「中」并**必须人工确认**后才开始审查。跳过清单在识别区与结果卡单列，可逐条取消；红线/高等级要点须单独勾选确认才跳过，选包结果按「文件哈希 + 模型 + 提示词版本」缓存。
+- **AI 复核规则结论（降低误报）**：对规则引擎判出的「不合规 / 疑似缺失」逐条（分批并发）交给模型对照原文复核。只有模型判「误报」并给出可回验原文时才改判为 通过 / 不适用 / 需人工确认（numeric 还必须在原文回验数值后由系统重算是否满足要求；`highlight` 无法从文字确认显著性时不得改判），否则维持原结论；引文无法在原文定位一律不采信。改判条数写入结果卡与意见书；被改判的条目保留原规则结论与 AI 理由，可追溯。
+- **AI 反查规则通过项（降低漏报）**：对红线/高等级且规则判「通过」的可机检要点（numeric / keyword_absent / pair_conflict）做反向抽检。只有逐字引文回验 + 方法要件校验通过才升级：numeric 须引文含该数值且按 op/limit 重算确实不满足；keyword_absent 须引文含被禁原词；pair_conflict 须引文同时含互斥 A/B 双方。高等级改判「不合规」，红线项只转「需人工确认」。
+- **AI 预审需人工确认项**：对最终仍为「需人工确认」的要点（不含排版显著性/数值类）生成「建议状态 + 置信度 + 原文引文 + 理由」，**不自动生效**；结果卡逐条「采纳建议 / 驳回建议」，采纳后改判并刷新指标、意见书、台账与批注版；引文回验不通过的建议直接丢弃。
+- 说明：AI 选包跳过、AI 复核改判、通过项反查升级与 AI 预审采纳都会在「全部要点」、意见书、台账中留痕，不隐藏任何原始规则结论；机器结论仍须人工复核。
 
 **判定方法**（要点包 `method` 字段）
 | 方法 | 用途 | 是否需要联网 |
 | --- | --- | --- |
-| `numeric` | 数值型硬指标（等待期、犹豫期、宽限期天数） | 否 |
+| `numeric` | 数值型硬指标（等待期、犹豫期、宽限期天数）；支持中文数字归一（九十日→90 日）并按原文回指 | 否 |
 | `keyword_absent` | 违规表述（最终解释权、保证收益、单方变更） | 否 |
-| `keyword_present` | 必备要素（免责章、现金价值、争议处理） | 否 |
-| `highlight` | 免责条款是否加粗提示（读字体信息） | 否 |
-| `pair_conflict` | 互斥表述组合（短期产品 + 保证续保） | 否 |
+| `keyword_present` | 必备要素（免责章、现金价值、争议处理）；GEN-006 未检出声明转人工确认 | 否 |
+| `highlight` | 免责条款显著提示：加粗/底纹为主；字体族、字号、居中排版有区别但非加粗 → 需人工确认；跨包同框去重 | 否 |
+| `pair_conflict` | 互斥表述组合（短期产品 + 保证续保；含保证续保的长期医疗险豁免） | 否 |
 | `llm` | 语义类（定义一致性、模糊表述、责任范围冲突） | 是（可关） |
+
+开启「AI 参与选包」「AI 复核规则结论」「AI 通过项反查」「AI 预审人工项」后，模型分别参与**选包/适用性判断**、**规则结论复核（降误报）**、**通过项反查（降漏报）**与**人工确认项建议（只建议不自动生效）**。规则侧同时按 `applies_to` 做运行时适用性过滤（分红/万能/投连、财产险/责任险、保证续保/驾乘豁免、通用类银行合同不套业务包、非贷款合同不查年化利率等），并支持中文数字、字体/居中显著提示与跨包去重——这些判断离线也生效，不依赖模型。
 
 **已知边界**
 1. 扫描件无字体信息，“免责条款是否加粗”只能转人工确认——这是有意为之，不猜测。
 2. OCR 对天数、比例等关键数字可能有识别误差，重要结论请对照原件。
 3. 语义类判定受模型能力限制，一律标注置信度，低置信度自动降级为“需人工确认”。
-4. 条款外的销售行为（录音、微信、宣传页）不在本版范围，仅提供话术比对入口。
-5. 法规库中标注“条号待法务复核”的条目，正式对外前必须核对发文原文。
+4. AI 选包/复核/反查/预审的结论全部经过引文回验（numeric 另做数值回验）；模型不可用、超时或输出不合法时自动退回规则结果，不阻断离线流程。AI 调整选包须人工确认；AI 改判保留原规则结论供追溯；通过项反查的红线项只转需人工确认；AI 预审建议须人工采纳才改判。
+5. 条款外的销售行为（录音、微信、宣传页）不在本版范围，仅提供话术比对入口。
+6. 法规库中标注“条号待法务复核”的条目，正式对外前必须核对发文原文。
+7. 批注版默认只框「不合规 + 疑似缺失」；“需人工确认”在摘要清单列出，侧栏可勾选一并批注。批注入口拒绝二次批注（`_批注版`/已有注释/含摘要页），解析时也会剥离置顶摘要页。
+8. 判例合同评估（2026-12-19）：42 条已核实误报在规则侧全部修复（离线生效）；剩余 33 条灰项需人工定性，规则要点包仍为征询稿，正式对外前须经法务评审。
+9. OCR 防卡死（2026-12-19）：OCR 会话限 4 线程并关闭线程自旋；渲染受单边 3600px / 总 12MP 上限约束（超限自动降采样并在解析说明中注明；图片按原始像素 1:1 OCR，不再被 200/220 DPI 放大）。单页识别超过 60s 或引擎初始化超过 45s 即判定挂起，跳过后续页面的 OCR 并退回文本层，结果页解析说明会写明超时页码；扫描件逐页显示 OCR 进度；类型识别与审查复用同一份已解析文档，不再二次 OCR。健康自检：`python tools/ocr_selftest.py`；可用 `IA_OCR_TIMEOUT` / `IA_OCR_INIT_TIMEOUT` / `IA_OCR_THREADS` / `IA_OCR_MAX_SIDE` / `IA_OCR_MAX_PIXELS` 调整。
 
 **合规声明**：本工具输出为机器预审意见，供审查人员参考，不构成法律意见，不能替代人工审查结论。
 """
@@ -861,15 +1179,15 @@ with tab_about:
 ├─ config.yaml             # 本机配置（API Key、OCR 默认值）
 ├─ core/
 │  ├─ pipeline.py          # 统一审查管线（UI / CLI / 平台插件共用入口，不依赖 Streamlit）
-│  ├─ loader.py            # PDF/图片 → 带坐标与字体信息的文本行；按扩展名分派 DOCX
+│  ├─ loader.py            # PDF/图片 → 带坐标与字体信息的文本行；按扩展名分派 DOCX；OCR 渲染上限/原像素图片/进度/超时回退
 │  ├─ loader_docx.py       # DOCX → 段落/表格/自动编号（para_idx、block、字符区间锚点）
 │  ├─ anchor.py            # 统一锚点 Anchor（PDF：页码+框；DOCX：段落号+字符区间）
-│  ├─ ocr.py               # RapidOCR 本地离线 OCR
+│  ├─ ocr.py               # RapidOCR 本地离线 OCR（限线程/关自旋，初始化与单页超时保护）
 │  ├─ clause.py            # 章—条切分（PDF 页码 / DOCX 段落定位），保留锚点
-│  ├─ classify.py          # 合同类型识别 → 要点包自动选择（门控/判域/名称区优先/正文佐证/LLM 复核）
-│  ├─ engine.py            # 规则引擎（6 种审查方法；PDF 与 DOCX 证据锚点）
-│  ├─ annotate.py          # 批注版 PDF（仅 PDF / 图片通道）
-│  ├─ llm.py               # 语义判定 / 话术比对 / 类型复核（OpenAI 格式端点，可关）
+│  ├─ classify.py          # 合同类型识别 → 要点包自动选择（车险/通用类合同规则）；ai_route：AI 选包与适用性
+│  ├─ engine.py            # 规则引擎（6 种方法 + 中文数字 + 字体/居中显著提示 + applies_to 适用性）+ AI 复核/反查/预审 + PDF/DOCX 锚点
+│  ├─ annotate.py          # 批注版 PDF（仅 PDF / 图片通道；默认只框问题项；防二次批注/摘要剥离）
+│  ├─ llm.py               # 语义判定 / 话术比对 / 选包复核 / 规则结论复核 / 通过项反查 / 人工项预审（OpenAI 格式端点，可关）
 │  └─ report.py            # 意见书与台账导出（PDF/DOCX 通用，含合同类型 meta）
 ├─ data/
 │  ├─ regulations.yaml     # 法规依据库（131 条：保险 65 + 银行 66）

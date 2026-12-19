@@ -22,9 +22,9 @@ from typing import Dict, Iterable, List, Optional, Sequence
 
 from . import report as report_mod
 from .annotate import annotate_bytes
-from .classify import classify_document, llm_refine
+from .classify import ai_route, classify_document, llm_refine
 from .clause import parse_clauses
-from .engine import ST_FAIL, ST_MISSING, ST_PASS, ST_REVIEW, run_audit, summarize
+from .engine import ST_FAIL, ST_MISSING, ST_NA, ST_PASS, ST_REVIEW, run_audit, summarize
 from .loader import IMAGE_EXT, load_document
 
 CHANNEL_PDF = "pdf"
@@ -45,34 +45,84 @@ def detect_channel(path: str) -> str:
     return ""
 
 
-def classify_file(path: str, *, dpi: int = 200, force_ocr: bool = False, llm=None):
-    """加载并识别合同类型 → ClassifyResult（低置信且启用模型时做一次受约束复核）。"""
-    doc = load_document(path, dpi=dpi, force_ocr=force_ocr)
+def classify_loaded(doc, *, llm=None, ai_select: bool = False):
+    """对已加载的文档做类型识别 → ClassifyResult。
+
+    - 默认纯规则；
+    - llm 可用且 ai_select=True（侧栏“AI 参与选包与适用性判断”）：调用 core.classify.ai_route，
+      由模型在规则基础上核定业务包并标出不适用要点（校验/引文回验失败自动退回规则结果）；
+    - 未开 ai_select 但 llm 可用且规则低置信：保留原有 llm_refine 轻量复核。
+    """
     res = classify_document(doc)
-    if llm is not None and getattr(llm, "enabled", False) \
-            and res.gate == "合同" and res.confidence == "低":
-        res = llm_refine(res, (res.evidence or {}).get("zone", ""), llm)
+    if llm is not None and getattr(llm, "enabled", False):
+        if ai_select:
+            res = ai_route(doc, res, llm)
+        elif res.gate == "合同" and res.confidence == "低":
+            res = llm_refine(res, (res.evidence or {}).get("zone", ""), llm)
     return res
+
+
+def classify_file(path: str, *, dpi: int = 200, force_ocr: bool = False, llm=None,
+                  ai_select: bool = False, progress=None):
+    """加载并识别合同类型 → ClassifyResult（AI 参与选包可选；校验失败自动退回规则结果）。
+
+    :param progress: 可选 OCR 进度回调 progress(done, total, message)，透传给 load_document
+    """
+    doc = load_document(path, dpi=dpi, force_ocr=force_ocr, progress=progress)
+    return classify_loaded(doc, llm=llm, ai_select=ai_select)
 
 
 def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: int = 200,
                    force_ocr: bool = False, llm=None, use_llm: bool = False,
-                   meta_extra: Optional[Dict[str, str]] = None) -> Dict[str, object]:
+                   meta_extra: Optional[Dict[str, str]] = None,
+                   ai_review: bool = False, ai_recheck_pass: bool = False, ai_advice: bool = False,
+                   skip_checkpoints: Optional[Dict[str, str]] = None,
+                   doc=None, progress=None) -> Dict[str, object]:
     """单文件审查：加载 → 条款切分 → 逐要点判定 → 汇总 → 意见书 Markdown + 台账 CSV 字节。
 
     :param checkpoints: load_checkpoints() 已加载的要点（按所选包给出，含 _basis / _domain）
-    :return: dict(name/path/channel/doc/clauses/findings/summary/meta/md/csv/elapsed/llm_error/used_llm)
+    :param ai_review: 规则结论 AI 复核（仅 use_llm 生效）：对规则判出的不合规/疑似缺失再复核，可回验改判
+    :param ai_recheck_pass: 通过项反查（仅 use_llm 生效）：对红线/高且规则判通过的要点做漏报反查
+    :param ai_advice: 需人工确认项 AI 预审（仅 use_llm 生效）：生成建议与引文，供界面采纳/驳回
+    :param skip_checkpoints: {要点id: 原因}（来自 AI 选包），这些要点直接记为“不适用”
+    :param doc: 已加载的 Document（例如类型识别阶段已解析/OCR 过），传入则跳过重复 load_document
+    :param progress: OCR 进度回调 progress(done, total, message)（仅当未传 doc 时生效）
+    :return: dict(name/path/channel/doc/clauses/findings/summary/meta/md/csv/elapsed/llm_error/used_llm/ai_stats)
     """
     channel = detect_channel(path)
     if not channel:
         raise ValueError(f"不支持的文件类型：{os.path.splitext(path)[1] or '(无扩展名)'}")
     t0 = time.time()
-    doc = load_document(path, dpi=dpi, force_ocr=force_ocr)
+    if doc is None:
+        doc = load_document(path, dpi=dpi, force_ocr=force_ocr, progress=progress)
     clauses = parse_clauses(doc)
     active_llm = bool(use_llm and llm is not None and getattr(llm, "enabled", False))
-    findings = run_audit(doc, clauses, checkpoints, llm, use_llm=active_llm)
+    skip_map = {str(k).strip(): str(v).strip() for k, v in (skip_checkpoints or {}).items() if str(k).strip()}
+    findings = run_audit(doc, clauses, checkpoints, llm, use_llm=active_llm,
+                         ai_review=bool(active_llm and ai_review),
+                         ai_recheck_pass=bool(active_llm and ai_recheck_pass),
+                         ai_advice=bool(active_llm and ai_advice),
+                         skip_map=skip_map if active_llm else None)
     summary = summarize(findings)
+    ai_stat = {
+        "reviewed": sum(1 for f in findings if getattr(f, "ai_reviewed", False)),
+        "overturned": sum(1 for f in findings if getattr(f, "ai_overturned", False)),
+        "upgraded": sum(1 for f in findings if getattr(f, "ai_upgraded", False)),
+        "advised": sum(1 for f in findings if getattr(f, "ai_advised", False)),
+        "advice_adopted": sum(1 for f in findings if getattr(f, "advice_applied", False)),
+        "skipped": sum(1 for f in findings if f.cid in skip_map and f.status == ST_NA),
+    }
     meta: Dict[str, str] = {"use_llm": "是" if active_llm else "否"}
+    if ai_stat["reviewed"]:
+        meta["ai_review"] = f"复核 {ai_stat['reviewed']} 条，改判 {ai_stat['overturned']} 条（误报降级）"
+    if ai_stat["upgraded"]:
+        meta["ai_recheck_pass"] = (f"AI 反查通过项：升级 {ai_stat['upgraded']} 条（漏报反查；"
+                                   "高等级改判为不合规，红线项转需人工确认）")
+    if ai_stat["advised"]:
+        meta["ai_advice"] = (f"AI 预审需人工确认项：建议 {ai_stat['advised']} 条"
+                             + (f"，已采纳 {ai_stat['advice_adopted']} 条" if ai_stat["advice_adopted"] else "（待人工采纳/驳回）"))
+    if ai_stat["skipped"]:
+        meta["ai_skipped"] = f"{ai_stat['skipped']} 条（AI 判定产品形态/险种不适用，已计入“不适用”）"
     if meta_extra:
         meta.update(meta_extra)
     md = report_mod.to_markdown(doc, findings, summary, meta)
@@ -91,13 +141,18 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
         "elapsed": round(time.time() - t0, 2),
         "llm_error": getattr(llm, "last_error", None) if llm else None,
         "used_llm": active_llm,
+        "ai_stats": ai_stat,
     }
 
 
 def annotate_pdf_file(path: str, result: Dict[str, object], *,
-                      statuses: Iterable[str] = (ST_FAIL, ST_MISSING, ST_REVIEW),
+                      statuses: Iterable[str] = (ST_FAIL, ST_MISSING),
                       include_passed: bool = False) -> Dict[str, object]:
-    """PDF 通道专用：在原件副本上生成批注版 PDF（字节流 + 统计）。DOCX 通道调用会报错。"""
+    """PDF 通道专用：在原件副本上生成批注版 PDF（字节流 + 统计）。DOCX 通道调用会报错。
+
+    默认只框「不合规 + 疑似缺失」；需人工确认项仍写入摘要清单，如需框选由调用方传
+    statuses=(ST_FAIL, ST_MISSING, ST_REVIEW)。
+    """
     if detect_channel(path) == CHANNEL_DOCX or result.get("channel") == CHANNEL_DOCX:
         raise ValueError("批注版 PDF 仅适用于 PDF / 图片通道；DOCX 批注版由 core.annotate_docx（T2）提供。")
     sts = tuple(statuses) + ((ST_PASS,) if include_passed else ())

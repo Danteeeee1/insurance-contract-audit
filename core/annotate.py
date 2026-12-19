@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -24,7 +25,32 @@ except Exception:  # pragma: no cover
     import fitz  # type: ignore
 
 from .engine import ST_FAIL, ST_MISSING, ST_PASS, ST_REVIEW, Finding
-from .loader import detect_toc_pages
+from .loader import detect_summary_pages, detect_toc_pages
+
+_TMP_NAME_PREFIX = re.compile(r"^ia_\d+_")
+
+
+def _has_annotations(doc) -> bool:
+    """PDF 是否已有注释对象（忽略表单控件/链接；Square/Text/Highlight 等均视为已批注）。"""
+    for page in doc:
+        try:
+            annots = list(page.annots() or [])
+        except Exception:
+            continue
+        for a in annots:
+            try:
+                kind = a.type[1]
+            except Exception:
+                kind = ""
+            if kind not in ("Widget", "Link"):
+                return True
+    return False
+
+
+def _clean_display_name(name: str) -> str:
+    """摘要页显示的文件名去掉上传临时前缀（ia_1797..._）。"""
+    base = os.path.basename(str(name or ""))
+    return _TMP_NAME_PREFIX.sub("", base)
 
 # 风险等级配色（与界面、报告同一套语义：红→红、高→橙、中→黄、提示→蓝）
 LEVEL_COLOR = {
@@ -35,8 +61,8 @@ LEVEL_COLOR = {
 }
 MUTED = (0.42, 0.46, 0.51)
 
-# 默认批注哪些结论：通过项不批注，避免整页全是框
-DEFAULT_STATUSES = (ST_FAIL, ST_MISSING, ST_REVIEW)
+# 默认批注哪些结论：通过项不批注；纯离线时“需人工确认”不框选（仅进摘要清单），避免满页框都是待定项
+DEFAULT_STATUSES = (ST_FAIL, ST_MISSING)
 
 # 状态 → (线宽, 虚线样式)
 STYLE = {
@@ -145,7 +171,7 @@ def _place(used: Dict[int, List[tuple]], pno: int, prefer_y: float,
            page_rect, page=None, words: Optional[List[tuple]] = None,
            box_x1: float = 0.0) -> "fitz.Point":
     """为便签图标找位置：优先贴住锚定原文行右侧、与该行同高；
-    若同页已有便签重叠，则上下方向找**最近**空位（不再一律下推或回卷到页顶），
+    同页拥挤时先在上下 ±1 行（≤22pt）内找最近空位，仍无位再逐步外扩，
     每个候选位置都按该行文字避让，保证图标不盖住原文。"""
     y_min, y_max = 18.0, page_rect.height - _ICON_H - 10.0
     base = min(max(prefer_y - 2.0, y_min), y_max)
@@ -153,20 +179,41 @@ def _place(used: Dict[int, List[tuple]], pno: int, prefer_y: float,
     words = words or []
     occ = used.setdefault(pno, [])
     chosen = None
-    for k in range(0, 60):
-        for y in ([base] if k == 0 else [base + k * step, base - k * step]):
-            if not (y_min <= y <= y_max):
-                continue
-            x = _note_x(page, words, box_x1, y) if page is not None else max(
-                box_x1 + 4.0, page_rect.width - _ICON_W - 14.0)
-            if all(abs(x - ux) >= _ICON_W + 1.0 or abs(y - uy) >= step for ux, uy in occ):
+
+    def free(x: float, y: float) -> bool:
+        return all(abs(x - ux) >= _ICON_W + 1.0 or abs(y - uy) >= step for ux, uy in occ)
+
+    def px(y: float, dx: int = 0) -> float:
+        x = _note_x(page, words, box_x1, y) if page is not None else max(
+            box_x1 + 4.0, page_rect.width - _ICON_W - 14.0)
+        return min(x + dx * (_ICON_W + 2.0), page_rect.width - _ICON_W - 3.0)
+
+    # 先找同高 / 上下 1 行（离框 ≤22pt），必要时在右侧再加一列图标
+    for dy in (0.0, step, -step):
+        y = base + dy
+        if not (y_min <= y <= y_max):
+            continue
+        for dx in (0, 1, 2):
+            x = px(y, dx)
+            if free(x, y):
                 chosen = (x, y)
                 break
         if chosen is not None:
             break
+    # 仍无位（同页极拥挤）：退回上下逐步外扩，保证不叠压
     if chosen is None:
-        x = _note_x(page, words, box_x1, base) if page is not None else page_rect.width - _ICON_W - 14.0
-        chosen = (x, base)
+        for k in range(2, 60):
+            for y in (base + k * step, base - k * step):
+                if not (y_min <= y <= y_max):
+                    continue
+                x = px(y)
+                if free(x, y):
+                    chosen = (x, y)
+                    break
+            if chosen is not None:
+                break
+    if chosen is None:
+        chosen = (px(base), base)
     occ.append(chosen)
     return fitz.Point(chosen[0], chosen[1])
 
@@ -270,7 +317,7 @@ def _build_summary(ref_rect, findings: List[Finding], summary: Dict[str, int],
         return f"原件P{pg}" if pg else "全文"
 
     add("预审批注摘要", 15.0, NAVY, 0.0)
-    add(f"文件：{meta.get('filename', '')}", 8.6, MUTED_T, 6)
+    add(f"文件：{_clean_display_name(meta.get('filename', ''))}", 8.6, MUTED_T, 6)
     add(f"审查时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}　　要点包：{meta.get('packs', '')}"
         f"　　审查方式：{'规则引擎 + 大模型语义辅助' if meta.get('use_llm') == '是' else '纯离线规则'}",
         8.6, MUTED_T, 2)
@@ -322,6 +369,13 @@ def _build_summary(ref_rect, findings: List[Finding], summary: Dict[str, int],
                 entry_pos[cid] = (page.number, y)
             page.insert_text((M, y + size), ln, fontsize=size, fontname=fname, color=color)
             y += size * 1.62
+    # 每页摘要页加页脚标识：即使被单独打印/再次上传也能识别为系统追加页
+    for pg in sdoc:
+        try:
+            pg.insert_text((M, H - 24), "预审批注摘要（系统追加页，不属于合同原文）",
+                           fontsize=7.5, fontname=fname, color=MUTED_T)
+        except Exception:
+            pass
     return sdoc, sec_pages, entry_pos
 
 
@@ -336,10 +390,12 @@ def annotate_pdf(src: str, findings: Sequence[Finding], out_path: str = "",
     :return: 统计信息字典
     """
     src = os.path.abspath(src)
+    orig_stem = os.path.splitext(os.path.basename(src))[0]
+    if "_批注版" in orig_stem:
+        raise ValueError("输入文件是批注版（文件名含“_批注版”）；请上传合同原件，批注版不能再次批注。")
     pdf_path, tmp = _ensure_pdf(src)
     if not out_path:
-        stem = os.path.splitext(os.path.basename(src))[0]
-        out_path = os.path.join(os.path.dirname(src), f"{stem}_批注版.pdf")
+        out_path = os.path.join(os.path.dirname(src), f"{orig_stem}_批注版.pdf")
     out_path = os.path.abspath(out_path)
     if out_path == src:
         raise ValueError("目标路径与原件相同；本功能只输出副本，不修改原件")
@@ -349,6 +405,16 @@ def annotate_pdf(src: str, findings: Sequence[Finding], out_path: str = "",
     meta.setdefault("filename", os.path.basename(src))
 
     doc = fitz.open(pdf_path)
+    # 防二次批注：已含系统摘要页或已有注释对象的 PDF 一律拒绝（避免重复批注、旧摘要污染结论）
+    if detect_summary_pages(doc) or _has_annotations(doc):
+        doc.close()
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise ValueError("输入文件已有批注或为系统生成的批注版（含“预审批注摘要”或已有注释对象）；"
+                         "请上传合同原件，批注版不能再次批注。")
     ref_rect = doc[0].rect if doc.page_count else fitz.Rect(0, 0, 595.28, 841.89)
     n_box = n_note = n_skip = 0
     used: Dict[int, List[tuple]] = {}     # 原件页：已放置的便签图标 (x, y)

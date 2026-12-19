@@ -203,9 +203,34 @@ def main():
             M.append(f"| {c['id']} | {c['level']} | {c.get('category', '')} | {c['method']} | {c.get('scope', '')} | {c['title']} | "
                      f"{'；'.join(b['citation'] for b in c['_basis'])} |")
         M.append("")
+    M.append("## 四、适用性矩阵（运行时 applies_to 过滤）")
+    M.append("")
+    M.append("运行时 `core.engine` 会先从名称区/正文识别文档类型标签，再按每条要点的 `applies_to` 过滤，"
+             "不匹配的直接判「不适用」（不调用模型，也不计入问题项）：")
+    M.append("")
+    M.append("- 保险文档标签：重疾险、医疗险、意外险、寿险、车险、财产险、责任险；年金险细分 分红险 / 万能险 / 投连险"
+             "（按名称区与正文特征词）。")
+    M.append("- 银行文档标签：银行合同、借款合同、担保合同、信用卡合同，以及 银团贷款 / 固定资产贷款 / 流动资金贷款；"
+             "借记卡章程、个人开户/综合服务/结算账户协议仅带 `bank_general`（通用类合同，不套业务包）。")
+    M.append("- 匹配口径：`applies_to` 含「通用」且要点包域与文档域一致 → 适用；否则 `applies_to` 与文档标签有交集 → 适用；"
+             "其余判「不适用」。无法可靠识别类型（未知/混合）时不过滤，避免误杀；逐条适用见《法规依据索引》映射表。")
+    M.append("- 包内补充豁免（`skip_if` / `skip_if_regex`）：如驾乘人员意外险不查职业类别、含保证续保约定的医疗险不适用"
+             "「短期健康险不得保证续保」互斥规则。")
+    M.append("")
+    M.append("| 要点包 | 适用标签（要点数，含「通用」） | 要点数 |")
+    M.append("| --- | --- | --- |")
+    for p in packs:
+        pcs = [x for x in all_cps if x["_file"] == p["file"]]
+        tc = {}
+        for c in pcs:
+            for t in (c.get("applies_to") or ["通用"]):
+                tc[t] = tc.get(t, 0) + 1
+        tags_txt = "、".join(f"{t}({n})" for t, n in sorted(tc.items(), key=lambda kv: (-kv[1], kv[0]))) or "—"
+        M.append(f"| {p['file']} | {tags_txt} | {p['count']} |")
+    M.append("")
     ch = [(p["file"], c) for p in packs for c in (p.get("changelog") or [])]
     if ch:
-        M.append("## 四、变更记录")
+        M.append("## 五、变更记录")
         M.append("")
         M.append("| 要点包 | 版本 | 日期 | 变更 |")
         M.append("| --- | --- | --- | --- |")

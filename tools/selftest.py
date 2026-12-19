@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """回归自测：用三份内置样例验证"该抓的抓到、不该报的不报"。
 
-python tools/selftest.py            # 含 OCR（约 30 秒）
-python tools/selftest.py --no-ocr   # 跳过扫描件用例
+python tools/selftest.py            # 含 OCR（约 40 秒）
+python tools/selftest.py --no-ocr   # 跳过扫描件用例（约 10 秒）
+python tools/ocr_selftest.py        # OCR 防卡死健康自检（真实引擎，约 30 秒）
 """
 from __future__ import annotations
 
@@ -91,6 +92,7 @@ src4 = os.path.join(SAMPLE, "sample_critical_illness_text.pdf")
 h0 = hashlib.md5(open(src4, "rb").read()).hexdigest()
 out4 = os.path.join(tempfile.gettempdir(), "ia_selftest_annot.pdf")
 st4 = annotate_pdf(src4, fs, out_path=out4, summary=s,
+                   statuses=("不合规", "疑似缺失", "需人工确认"),
                    meta={"packs": "通用+重疾"})
 h1 = hashlib.md5(open(src4, "rb").read()).hexdigest()
 check(h0 == h1, "原件字节未被修改（只输出副本）")
@@ -198,7 +200,8 @@ if all(os.path.exists(x) for x in (p10, p08, p01)):
     ev_pages = {e["page"] for f in fs10 for e in f.evidence}
     check(all(p not in d10.toc_pages for p in ev_pages), f"命中证据不落在目录页（证据页 {sorted(ev_pages)}）")
     out5 = os.path.join(tempfile.gettempdir(), "ia_selftest_annot_toc.pdf")
-    annotate_pdf(p10, fs10, out_path=out5, summary=summarize(fs10), meta={"packs": "通用+意外"})
+    annotate_pdf(p10, fs10, out_path=out5, summary=summarize(fs10), meta={"packs": "通用+意外"},
+                 statuses=("不合规", "疑似缺失", "需人工确认"))
     d5 = fitz.open(out5)
     annot_pages = {p.number + 1 for p in d5 if sum(1 for _ in (p.annots() or []))}
     check(bool(annot_pages) and not (annot_pages & set(d10.toc_pages)),
@@ -495,8 +498,9 @@ if os.path.isdir(pub_dir):
                 check(by10.get("BGUA-001") == "不适用" and by10.get("BGUA-015") == "通过",
                       f"  抵押合同：BGUA-001 不适用、BGUA-015 通过（实际 {by10.get('BGUA-001')}/{by10.get('BGUA-015')}）")
     pm10 = {p["file"]: p for p in list_packs()}
-    check(all(pm10[x]["version"] == "1.0.1" for x in ("bank_general.yaml", "bank_loan.yaml", "bank_guarantee.yaml")),
-          "银行三包版本记为 v1.0.1（changelog 已追加）")
+    check(pm10["bank_general.yaml"]["version"] == "1.0.2" and pm10["bank_loan.yaml"]["version"] == "1.0.2"
+          and pm10["bank_guarantee.yaml"]["version"] == "1.0.1",
+          "银行三包版本记为 v1.0.2 / v1.0.2 / v1.0.1（changelog 已追加）")
 
 print("[用例 11] T0' 样例工厂：6 份合成 DOCX 与 manifest 一致 + 无模型基线真值 + Anchor 接口")
 import hashlib as _hashlib
@@ -795,6 +799,554 @@ else:
         check(_t_rpdf["channel"] == "pdf" and _t_ev is not None
               and _report.evidence_loc(_t_ev).startswith("第") and "电子文本 PDF" in _t_rpdf["md"],
               "PDF 通道经同一管线运行：证据仍为页码+坐标框，意见书仍写“电子文本 PDF”")
+
+# ============================================================================
+print("[用例 13] AI 参与选包 + AI 复核规则结论（侧栏可选项；失败/越界自动退回规则）")
+from core.classify import (
+    ClassifyResult as _CR,
+    ai_route as _ai_route,
+    pack_catalog as _pack_catalog,
+)
+from core.loader import Document as _Doc, Line as _Line
+
+
+class _FakeAI:
+    enabled = True
+
+    def __init__(self, route=None, review=None, exc=None):
+        self.route, self.review, self.exc = route, review, exc
+        self.route_calls = self.review_calls = 0
+
+    def route_packs(self, system, user):
+        self.route_calls += 1
+        if self.exc:
+            raise self.exc
+        return self.route
+
+    def review_findings(self, system, user):
+        self.review_calls += 1
+        if self.exc:
+            raise self.exc
+        return self.review
+
+    def recheck(self, *a, **k):
+        return None
+
+    def find_anchor(self, *a, **k):
+        return None
+
+    def judge(self, *a, **k):
+        return None
+
+
+# 13.1 要点包目录（供模型选包/适用性判断）
+_cat = _pack_catalog()
+check(len(_cat) == 12 and sum(len(v["checkpoints"]) for v in _cat.values()) == 200,
+      f"要点包目录 12 包 200 条（实际 {len(_cat)} 包 / {sum(len(v['checkpoints']) for v in _cat.values())} 条）")
+
+# 13.2 AI 选包：纠正规则多选（车险被同时带上 property_liability）+ 跳过要点白名单校验
+_ai_doc = _Doc(filename="车险测试.pdf", page_count=2, kind="text", lines=[
+    _Line(page=1, text="中国太平洋财产保险股份有限公司", bold=False),
+    _Line(page=1, text="机动车辆保险条款（2020版）", bold=True),
+    _Line(page=1, text="本保险条款分为主险、附加险。主险包括机动车损失保险、机动车第三者责任保险、机动车车上人员责任保险。", bold=False),
+    _Line(page=1, text="本保险合同由保险条款、投保单、保险单组成。凡涉及本保险合同的约定，均应采用书面形式。", bold=False),
+    _Line(page=2, text="第一条 保险责任：保险期间内，被保险人或其允许的驾驶人在使用被保险机动车过程中发生意外事故，保险人负责赔偿。", bold=False),
+    _Line(page=2, text="第二条 责任免除：下列原因导致的人身伤亡、财产损失，保险人不负责赔偿。", bold=False),
+])
+_r0 = _CR(domain="保险", gate="合同", business_packs=["property_liability", "auto"],
+          packs=["common.yaml", "property_liability.yaml", "auto.yaml"], primary="property_liability",
+          confidence="高", needs_confirm=False,
+          evidence={"zone": "机动车辆保险条款（2020版）", "notes": ["名称区多标签"], "rules": ["G-02", "D-01", "T-01"]})
+
+_clear_llm()
+_llm_ok = _FakeAI(route={
+    "gate": "合同", "domain": "保险", "packs": ["auto"],
+    "skip_checkpoints": [{"id": "GEN-006", "reason": "测试跳过"}, {"id": "PROP-006", "reason": "不属于已选包"},
+                         {"id": "NOT-REAL", "reason": "不存在"}],
+    "reason": "条款为机动车辆保险，只适用车险包", "evidence": "机动车辆保险条款（2020版）"})
+_r1 = _ai_route(_ai_doc, _r0, _llm_ok)
+_ai1 = (_r1.evidence or {}).get("ai") or {}
+check(_r1.business_packs == ["auto"] and _r1.packs == ["common.yaml", "auto.yaml"]
+      and _r1.confidence == "中" and _r1.needs_confirm and _r1.source == "rule+ai"
+      and _ai1.get("changed") and "A-02" in (_r1.evidence or {}).get("rules", []),
+      f"AI 选包纠正多选：property_liability+auto → auto（中置信、须确认），实际 {_r1.business_packs}/{_r1.confidence}")
+check([x["id"] for x in _r1.skip_checkpoints] == ["GEN-006"] and _r1.skip_checkpoints[0]["pack"] == "common.yaml",
+      f"AI 跳过要点白名单：仅保留最终选中包（含通用包）内的要点，实际 {[x['id'] for x in _r1.skip_checkpoints]}")
+
+# 13.3 AI 与规则一致 → 保留原置信度与确认状态
+_clear_llm()
+_llm_same = _FakeAI(route={"gate": "合同", "domain": "保险", "packs": ["property_liability", "auto"],
+                           "skip_checkpoints": [], "reason": "一致", "evidence": "机动车辆保险条款"})
+_r_same = _ai_route(_ai_doc, _r0, _llm_same)
+check(set(_r_same.business_packs) == {"property_liability", "auto"} and _r_same.confidence == "高"
+      and not _r_same.needs_confirm and _r_same.source == "rule+ai"
+      and not ((_r_same.evidence or {}).get("ai") or {}).get("changed"),
+      f"AI 选包与规则一致 → 保留高置信且免确认（实际 {_r_same.confidence}/{_r_same.needs_confirm}/{_r_same.source}）")
+
+# 13.4 引文回验失败 / 模型异常 / 关闭 → 不采信，规则结果不变
+_clear_llm()
+_fake_ev = _FakeAI(route={"gate": "合同", "domain": "保险", "packs": ["auto"], "skip_checkpoints": [],
+                          "reason": "x", "evidence": "这句话并不在合同原文里"})
+_r_fake = _ai_route(_ai_doc, _r0, _fake_ev)
+check(_r_fake.business_packs == _r0.business_packs and _r_fake.confidence == "高" and _r_fake.source == "rule"
+      and ((_r_fake.evidence or {}).get("ai") or {}).get("ok") is False,
+      "AI 选包引文回验失败 → 不采信，规则结果不变")
+_clear_llm()
+_r_exc = _ai_route(_ai_doc, _r0, _FakeAI(exc=TimeoutError("timeout")))
+check(_r_exc.business_packs == _r0.business_packs and _r_exc.source == "rule"
+      and ((_r_exc.evidence or {}).get("ai") or {}).get("ok") is False,
+      "AI 选包超时/异常 → 退回规则结果")
+check(_ai_route(_ai_doc, _r0, None) is _r0, "AI 选包关闭 → 直接返回规则结果，不调用模型")
+
+# 13.4b AI 可纠正规则门控误判（非合同 → 合同）：用假分类结果隔离分类器，验证 ai_route 融合逻辑
+_r_non = _CR(domain="未知", gate="非合同", packs=[], business_packs=[], primary="", confidence="低",
+             needs_confirm=True,
+             evidence={"zone": "机动车辆保险条款（2020版）", "notes": [], "rules": ["G-03"]})
+_clear_llm()
+_r_fix = _ai_route(_ai_doc, _r_non, _FakeAI(route={
+    "gate": "合同", "domain": "保险", "packs": ["auto"], "skip_checkpoints": [],
+    "reason": "条款为机动车辆保险条款，属合同", "evidence": "机动车辆保险条款（2020版）"}))
+check(_r_fix.gate == "合同" and _r_fix.domain == "保险" and _r_fix.business_packs == ["auto"]
+      and _r_fix.packs == ["common.yaml", "auto.yaml"] and _r_fix.confidence == "中"
+      and _r_fix.needs_confirm and ((_r_fix.evidence or {}).get("ai") or {}).get("changed") is True,
+      f"AI 纠正门控误判：非合同→合同并选 auto（实际 {_r_fix.gate}/{_r_fix.domain}/{_r_fix.packs}/{_r_fix.confidence}）")
+
+# 13.5 借记卡章程：规则已识别为银行通用类合同（仅 bank_general）；AI 一致时保留高置信，跨域 skip 被过滤
+_debit_txt = ("中国银行股份有限公司长城借记卡章程（2021年版）尊敬的客户：为了维护您的合法权益，请仔细阅读本章程所有条款。"
+              "本章程所称借记卡是指中国银行发行的具有存取现金、转账结算、消费等功能的人民币及外币借记卡。"
+              "持卡人申请开立借记卡账户应当遵守本章程约定，妥善保管密码。"
+              "发卡银行按照本章程为持卡人提供服务，持卡人使用借记卡即视为接受本章程。")
+_debit_doc = _Doc(filename="章程.pdf", page_count=1, kind="text",
+                  lines=[_Line(page=1, text=x, bold=False) for x in (_debit_txt * 4).split("。") if x.strip()])
+_r_bank0 = _cls_doc(_debit_doc)
+_clear_llm()
+_r_bank = _ai_route(_debit_doc, _r_bank0, _FakeAI(route={
+    "gate": "合同", "domain": "银行", "packs": [],
+    "skip_checkpoints": [{"id": "BGEN-014", "reason": "借记卡章程非贷款合同"}, {"id": "GEN-006", "reason": "跨域不可用"}],
+    "reason": "银行借记卡章程属于银行通用类合同文本", "evidence": "长城借记卡章程"}))
+check(_r_bank0.gate == "合同" and _r_bank0.domain == "银行" and _r_bank0.packs == ["bank_general.yaml"]
+      and _r_bank0.business_packs == [] and _r_bank0.confidence == "高"
+      and _r_bank.gate == "合同" and _r_bank.domain == "银行" and _r_bank.business_packs == []
+      and _r_bank.packs == ["bank_general.yaml"] and _r_bank.confidence == "高"
+      and not _r_bank.needs_confirm and _r_bank.source == "rule+ai"
+      and not ((_r_bank.evidence or {}).get("ai") or {}).get("changed")
+      and [x["id"] for x in _r_bank.skip_checkpoints] == ["BGEN-014"],
+      f"借记卡章程规则化：合同/银行/仅通用包（高置信）；AI 一致保留置信度、白名单过滤 GEN-006"
+      f"（实际 gate={_r_bank.gate}/{_r_bank.packs}/{_r_bank.confidence}/skip={[x['id'] for x in _r_bank.skip_checkpoints]}）")
+
+# 13.6 规则中文数字归一化（“九十日”→90 日并通过，引文回指中文原文）
+_rv_doc = _Doc(filename="等待期测试.pdf", page_count=1, kind="text", lines=[
+    _Line(page=1, text="第一条 等待期与保险责任", bold=True),
+    _Line(page=1, text="自本合同生效之日起九十日内为等待期。", bold=False),
+    _Line(page=1, text="第二条 其他约定", bold=True),
+    _Line(page=1, text="本合同其他事项按法律规定处理。", bold=False),
+])
+_rv_cl = parse_clauses(_rv_doc)
+_ci001 = [c for c in load_checkpoints([packs["critical_illness.yaml"]], regs) if c["id"] == "CI-001"]
+_f0_ci = get(run_audit(_rv_doc, _rv_cl, _ci001, None, use_llm=False), "CI-001")
+check(_f0_ci.status == "通过" and "90日" in _f0_ci.detail and "九十日" in _f0_ci.detail,
+      f"规则中文数字归一化：“九十日”→ 90 日并通过，引文回指中文原文（实际 {_f0_ci.status}/{_f0_ci.detail[:50]}）")
+
+# AI 复核规则结论：用“规则未命中但原文有数值”的合成要点隔离规则，验证复核/回验/改判链路
+_rev_doc = _Doc(filename="核定时限测试.pdf", page_count=1, kind="text", lines=[
+    _Line(page=1, text="第一条 保险金核定", bold=True),
+    _Line(page=1, text="保险人收到申请后，应当在三十日内作出核定。", bold=False),
+    _Line(page=1, text="第二条 其他约定", bold=True),
+    _Line(page=1, text="本合同其他事项按法律规定处理。", bold=False),
+])
+_rev_cl = parse_clauses(_rev_doc)
+_cp_num = {
+    "id": "CI-009", "title": "核定时限是否超过 30 日（测试）", "level": "高", "category": "期限条款",
+    "method": "numeric",
+    "params": {"pattern": "核定时限(?:为|不超过)(\\d{1,3})日", "op": "le", "limit": 30, "unit": "日"},
+    "requirement": "核定时限不超过30日。", "suggestion": "不超过30日。", "basis": [], "applies_to": ["通用"],
+    "_basis": [], "_domain": "保险", "_pack": "测试", "_pack_id": "test", "_pack_type": "业务",
+    "_file": "test.yaml", "_pack_status": "正式",
+}
+_f0rv = get(run_audit(_rev_doc, _rev_cl, [_cp_num], None, use_llm=False), "CI-009")
+check(_f0rv.status == "疑似缺失", f"合成要点规则未命中（措辞为“核定时限为…”，原文写“三十日内作出核定”）→ 疑似缺失（实际 {_f0rv.status}）")
+
+_rev_ok = _FakeAI(review={"items": [{"cid": "CI-009", "verdict": "误报", "suggested_status": "通过", "value": 30,
+                                     "quote": "应当在三十日内作出核定",
+                                     "reason": "原文约定三十日内作出核定，符合不超过 30 日的要求"}]})
+_f1_ci = get(run_audit(_rev_doc, _rev_cl, [_cp_num], _rev_ok, use_llm=True, ai_review=True), "CI-009")
+check(_f1_ci.status == "通过" and _f1_ci.ai_reviewed and _f1_ci.ai_overturned and _f1_ci.llm_assisted
+      and "AI 复核改判" in _f1_ci.detail and "原规则结论" in _f1_ci.detail
+      and _f1_ci.evidence and _f1_ci.evidence[0].get("page") == 1,
+      f"AI 复核改判：中文数字“三十日”+数值 30 回验 → 通过，保留原规则结论（实际 {_f1_ci.status}）")
+check(_rev_ok.review_calls == 1, f"AI 复核按批调用（5 条/批），本例 1 次（实际 {_rev_ok.review_calls}）")
+
+_rev_off = _FakeAI(review={"items": [{"cid": "CI-009", "verdict": "误报", "suggested_status": "通过", "value": 30,
+                                      "quote": "应当在三十日内作出核定", "reason": "x"}]})
+_f_off = get(run_audit(_rev_doc, _rev_cl, [_cp_num], _rev_off, use_llm=True, ai_review=False), "CI-009")
+check(_f_off.status == "疑似缺失" and _rev_off.review_calls == 0, "AI 复核关闭 → 不调用复核，规则结论不变")
+
+# 13.7 复核结果校验：数值编造 / 引文编造 / 维持
+_rev_badval = _FakeAI(review={"items": [{"cid": "CI-009", "verdict": "误报", "suggested_status": "通过", "value": 200,
+                                         "quote": "应当在三十日内作出核定", "reason": "编造数值"}]})
+_f2_ci = get(run_audit(_rev_doc, _rev_cl, [_cp_num], _rev_badval, use_llm=True, ai_review=True), "CI-009")
+check(_f2_ci.status == "需人工确认" and _f2_ci.ai_overturned and "未采信" in _f2_ci.detail,
+      f"AI 复核数值回验失败（200 不在原文）→ 不采信为通过，降为需人工确认（实际 {_f2_ci.status}）")
+
+_rev_badq = _FakeAI(review={"items": [{"cid": "CI-009", "verdict": "误报", "suggested_status": "通过", "value": 30,
+                                       "quote": "条款约定核定时限为三十日", "reason": "引文不存在"}]})
+_f3_ci = get(run_audit(_rev_doc, _rev_cl, [_cp_num], _rev_badq, use_llm=True, ai_review=True), "CI-009")
+check(_f3_ci.status == "疑似缺失" and not _f3_ci.ai_overturned and not _f3_ci.ai_reviewed,
+      "AI 复核引文无法在原文定位 → 不采信，维持规则结论")
+
+_rev_keep = _FakeAI(review={"items": [{"cid": "CI-009", "verdict": "维持", "suggested_status": "", "value": None,
+                                       "quote": "", "reason": "规则成立"}]})
+_f4_ci = get(run_audit(_rev_doc, _rev_cl, [_cp_num], _rev_keep, use_llm=True, ai_review=True), "CI-009")
+check(_f4_ci.status == "疑似缺失" and _f4_ci.ai_reviewed and not _f4_ci.ai_overturned,
+      "AI 复核判“维持” → 规则结论不变，仅记录已复核")
+
+# 13.8 AI 选包跳过清单 → 直接记为不适用（离线不启用模型时也不生效）
+_f5_ci = get(run_audit(_rev_doc, _rev_cl, [_cp_num], None, use_llm=False,
+                       skip_map={"CI-009": "测试：产品形态不适用"}), "CI-009")
+check(_f5_ci.status == "不适用" and "AI 判定该要点不适用于本合同" in _f5_ci.detail,
+      f"AI 跳过要点进入审查 → 直接判不适用并保留原因（实际 {_f5_ci.status}）")
+_f6_ci = get(run_audit(_rev_doc, _rev_cl, [_cp_num], None, use_llm=False), "CI-009")
+check(_f6_ci.status == "疑似缺失", "未传 skip_map → 不跳过，规则判定照常")
+
+# ============================================================================
+print("[用例 14] 精度提升 P0/P1：中文数字、字体排版、选包、适用性、双向复核与人工项预审")
+from core.engine import (
+    _checkpoint_applicability as _cp_applicable,
+    _numeric_shadow as _num_shadow,
+)
+
+# 14.1 中文数字影子文本与原文下标映射
+_sh, _mp = _num_shadow("自生效之日起九十日内为等待期，二十四小时内通知，二〇二〇年不转换")
+check("九十日" in "自生效之日起九十日内为等待期" and _sh.startswith("自生效之日起90日内")
+      and "24小时内" in _sh and "二〇二〇年" in _sh and len(_sh) == len(_mp),
+      f"中文数字归一化影子文本：九十日→90日、二十四小时→24 小时，年份不转换（{_sh[:34]}…）")
+_i90 = _sh.index("90")
+check("九十" == "自生效之日起九十日内为等待期"[_mp[_i90]:_mp[_i90 + 1] + 1],
+      "影子文本下标可映射回中文原文（90 → 九十）")
+
+# 14.2 选包：车险不再误判财产险（复合名称包含泛化词的子串命中被抑制）
+_auto_txt = ("中国太平洋财产保险股份有限公司机动车辆保险条款（2020版）总则 第一条 本保险条款分为主险、附加险。"
+             "主险包括机动车损失保险、机动车第三者责任保险、机动车车上人员责任保险共三个独立的险种。"
+             + "本合同由保险条款、投保单、保险单组成；凡涉及本保险合同的约定，均应采用书面形式。" * 6)
+_auto_res = _cls_text(_auto_txt, _auto_txt[:400])
+check(_auto_res.gate == "合同" and _auto_res.domain == "保险" and _auto_res.primary == "auto"
+      and _auto_res.packs == ["common.yaml", "auto.yaml"] and _auto_res.confidence == "高",
+      f"车险选包：机动车辆保险 → auto，仅 common+auto（实际 {_auto_res.primary}/{_auto_res.packs}）")
+
+# 14.3 选包：开户/综合服务协议只带银行通用包；财产基本险可识别为 property_liability
+_open_txt = ("中国银行股份有限公司个人开户及综合服务协议书（2025年版）甲方：申请人，乙方：中国银行股份有限公司。"
+             "第一条 甲方申请各类服务时，应按照相关规定向乙方出具本人有效身份证件。"
+             + "本协议自双方签署之日起生效；本协议未尽事宜按法律法规处理。" * 12)
+_open_res = _cls_text(_open_txt, _open_txt[:400])
+check(_open_res.gate == "合同" and _open_res.domain == "银行" and _open_res.business_packs == []
+      and _open_res.packs == ["bank_general.yaml"],
+      f"开户/综合服务协议：仅带 bank_general，不套信用卡包（实际 {_open_res.packs}）")
+_prop_txt = ("财产基本险条款 总则 第一条 本保险合同由保险条款、投保单、保险单、保险凭证以及批单组成。"
+             + "本保险合同载明地址内的下列财产可作为保险标的；凡涉及本保险合同的约定，均应采用书面形式。" * 6)
+_prop_res = _cls_text(_prop_txt, _prop_txt[:200])
+check(_prop_res.primary == "property_liability" and _prop_res.confidence == "高"
+      and _prop_res.packs == ["common.yaml", "property_liability.yaml"],
+      f"财产基本险：名称区命中 → property_liability 高置信（实际 {_prop_res.primary}/{_prop_res.confidence}/{_prop_res.packs}）")
+
+# 14.4 适用性：按 applies_to 与产品类型标签过滤（分红年金不查万能/投连要点）
+class _CtxStub:
+    doc_domain = "保险"
+    doc_tags = {"分红险", "年金险"}
+_ok_w, _why_w = _cp_applicable({"applies_to": ["万能险"], "_domain": "保险"}, _CtxStub())
+_ok_c, _ = _cp_applicable({"applies_to": ["通用"], "_domain": "保险"}, _CtxStub())
+_ok_a, _ = _cp_applicable({"applies_to": ["年金险"], "_domain": "保险"}, _CtxStub())
+check((not _ok_w) and "万能险" in _why_w and _ok_c and _ok_a,
+      "适用性过滤：分红险+年金险 → 万能险要点不适用；通用/年金险要点适用")
+
+# 14.5 字体排版显著性：独立字体但非加粗 → 需人工确认；与正文无区别 → 不合规；跨包同框去重
+def _hl_cp(cid="T-HL-1", pack="测试A", level="高"):
+    return {"id": cid, "title": "免责条款显著提示（测试）", "level": level, "category": "条款效力",
+            "method": "highlight", "params": {"keywords": ["责任免除"], "window": 60, "min_bold_ratio": 0.5},
+            "requirement": "x", "suggestion": "x", "basis": [], "applies_to": ["通用"],
+            "_basis": [], "_domain": "保险", "_pack": pack, "_pack_id": "test", "_pack_type": "业务",
+            "_file": "test.yaml", "_pack_status": "正式"}
+
+def _hl_doc(exempt_font: str, exempt_size: float = 10.5):
+    return _Doc(filename="字体测试.pdf", page_count=1, lines=[
+        _Line(page=1, text="第一条 保险责任", bold=True, font="SimSun", size=10.5),
+        _Line(page=1, text="保险人依照本保险合同约定承担保险责任。", bold=False, font="SimSun", size=10.5),
+        _Line(page=1, text="被保险人发生保险事故的，保险人按约定给付保险金。", bold=False, font="SimSun", size=10.5),
+        _Line(page=1, text="第二条 其他约定", bold=True, font="SimSun", size=10.5),
+        _Line(page=1, text="本合同其他事项按法律规定处理。", bold=False, font="SimSun", size=10.5),
+        _Line(page=1, text="责任免除", bold=False, font=exempt_font, size=exempt_size,
+              bbox=(50, 200, 300, 214)),
+        _Line(page=1, text="因下列情形导致保险事故的，保险人不承担保险责任。", bold=False,
+              font=exempt_font, size=exempt_size, bbox=(50, 216, 500, 230)),
+        _Line(page=1, text="投保人故意造成被保险人身故的，保险人不承担给付责任。", bold=False,
+              font=exempt_font, size=exempt_size, bbox=(50, 232, 500, 246)),
+    ])
+_hl_doc_a = _hl_doc("HYa3gj")
+_f_hl_a = get(run_audit(_hl_doc_a, parse_clauses(_hl_doc_a), [_hl_cp()], None, use_llm=False), "T-HL-1")
+check(_f_hl_a.status == "需人工确认" and "排版与正文有明显区别" in _f_hl_a.detail and "HYa3gj" in _f_hl_a.detail,
+      f"字体排版显著性：独立字体+非加粗 → 需人工确认（实际 {_f_hl_a.status}）")
+_hl_doc_b = _hl_doc("SimSun")
+_f_hl_b = get(run_audit(_hl_doc_b, parse_clauses(_hl_doc_b), [_hl_cp()], None, use_llm=False), "T-HL-1")
+check(_f_hl_b.status == "不合规", f"字体排版显著性：加粗/底纹/字体/字号均与正文无区别 → 不合规（实际 {_f_hl_b.status}）")
+_fs_dd = run_audit(_hl_doc_b, parse_clauses(_hl_doc_b),
+                   [_hl_cp("GEN-001", "通用条款合规", "红线"), _hl_cp("PROP-005", "财产险/责任险", "高")],
+                   None, use_llm=False)
+_dd_keep = get(_fs_dd, "GEN-001"); _dd_dup = get(_fs_dd, "PROP-005")
+check(_dd_keep.status == "不合规" and _dd_dup.status == "不适用" and _dd_dup.merged_into == "GEN-001"
+      and "已合并去重" in (_dd_keep.detail or ""),
+      f"跨包同框去重：GEN-001(红线) 保留、PROP-005 合并为不适用（实际 {_dd_keep.status}/{_dd_dup.status}→{_dd_dup.merged_into}）")
+
+# 14.6 AI 双向复核（通过项反查）：数值漏判才升级；红线转人工；未超限不升级
+_rp_doc = _Doc(filename="反查测试.pdf", page_count=1, kind="text", lines=[
+    _Line(page=1, text="第一条 保险金核定", bold=True),
+    _Line(page=1, text="核定时限为五日。情形复杂，应当在六十日内作出核定。", bold=False),
+    _Line(page=1, text="第二条 其他约定", bold=True),
+    _Line(page=1, text="本合同其他事项按法律规定处理。", bold=False),
+])
+_rp_cl = parse_clauses(_rp_doc)
+_rp_f0 = get(run_audit(_rp_doc, _rp_cl, [_cp_num], None, use_llm=False), "CI-009")
+check(_rp_f0.status == "通过", f"反查基线：规则按“核定时限为五日”判通过（实际 {_rp_f0.status}）")
+_rp_ai = _FakeAI(review={"items": [{"cid": "CI-009", "verdict": "问题", "suggested_status": "不合规", "value": 60,
+                                    "quote": "应当在六十日内作出核定", "reason": "复杂案件核定时限六十日超限"}]})
+_rp_f1 = get(run_audit(_rp_doc, _rp_cl, [_cp_num], _rp_ai, use_llm=True, ai_recheck_pass=True), "CI-009")
+check(_rp_f1.status == "不合规" and _rp_f1.ai_upgraded and _rp_f1.ai_reviewed and _rp_f1.llm_assisted
+      and "AI 反查改判" in _rp_f1.detail and _rp_f1.evidence and _rp_ai.review_calls == 1,
+      f"AI 反查通过项：原文另约定 60 日（>30）→ 升级为不合规并保留引文（实际 {_rp_f1.status}）")
+_cp_red = dict(_cp_num); _cp_red["level"] = "红线"
+_rp_ai2 = _FakeAI(review={"items": [{"cid": "CI-009", "verdict": "问题", "suggested_status": "不合规", "value": 60,
+                                     "quote": "应当在六十日内作出核定", "reason": "红线风险"}]})
+_rp_f2 = get(run_audit(_rp_doc, _rp_cl, [_cp_red], _rp_ai2, use_llm=True, ai_recheck_pass=True), "CI-009")
+check(_rp_f2.status == "需人工确认" and _rp_f2.ai_upgraded and "红线" in _rp_f2.detail,
+      f"AI 反查红线项：不自动判不合规，转需人工确认（实际 {_rp_f2.status}）")
+_rp_ai3 = _FakeAI(review={"items": [{"cid": "CI-009", "verdict": "问题", "suggested_status": "不合规", "value": 5,
+                                     "quote": "核定时限为五日", "reason": "重复引用已通过的值"}]})
+_rp_f3 = get(run_audit(_rp_doc, _rp_cl, [_cp_num], _rp_ai3, use_llm=True, ai_recheck_pass=True), "CI-009")
+check(_rp_f3.status == "通过" and not _rp_f3.ai_upgraded, "AI 反查：给出的数值仍满足要求（5≤30）→ 不升级")
+_rp_ai4 = _FakeAI(review={"items": [{"cid": "CI-009", "verdict": "问题", "suggested_status": "不合规", "value": 60,
+                                     "quote": "本条款并不存在的话", "reason": "引文编造"}]})
+_rp_f4 = get(run_audit(_rp_doc, _rp_cl, [_cp_num], _rp_ai4, use_llm=True, ai_recheck_pass=True), "CI-009")
+check(_rp_f4.status == "通过" and not _rp_f4.ai_upgraded, "AI 反查：引文无法定位 → 不采信，维持通过")
+
+# 14.7 AI 预审需人工确认项：只写建议不改结论；引文可回验才采信
+_gen006 = [c for c in load_checkpoints([packs["common.yaml"]], regs) if c["id"] == "GEN-006"]
+_adv_doc = _Doc(filename="预审测试.pdf", page_count=1, kind="text", lines=[
+    _Line(page=1, text="第一条 其他约定", bold=True),
+    _Line(page=1, text="本保险合同其他事项按法律规定处理。", bold=False),
+])
+_adv_cl = parse_clauses(_adv_doc)
+_adv_f0 = get(run_audit(_adv_doc, _adv_cl, _gen006, None, use_llm=False), "GEN-006")
+check(_adv_f0.status == "需人工确认", f"GEN-006 未检出声明条款 → 需人工确认（不再判疑似缺失）（实际 {_adv_f0.status}）")
+_adv_ai = _FakeAI(review={"items": [{"cid": "GEN-006", "suggested_status": "通过", "confidence": 0.78,
+                                      "quote": "本保险合同其他事项按法律规定处理", "reason": "已在投保单声明"}]})
+_adv_f1 = get(run_audit(_adv_doc, _adv_cl, _gen006, _adv_ai, use_llm=True, ai_advice=True), "GEN-006")
+check(_adv_f1.status == "需人工确认" and _adv_f1.ai_advised and not _adv_f1.advice_applied
+      and _adv_f1.ai_advice.get("suggested_status") == "通过" and _adv_f1.ai_advice.get("confidence") == 0.78
+      and _adv_f1.ai_advice.get("evidence"), "AI 预审：生成建议与引文锚点，但结论保持需人工确认（待采纳）")
+_adv_ai2 = _FakeAI(review={"items": [{"cid": "GEN-006", "suggested_status": "通过", "confidence": 0.9,
+                                       "quote": "引文并不在原文里面", "reason": "编造"}]})
+_adv_f2 = get(run_audit(_adv_doc, _adv_cl, _gen006, _adv_ai2, use_llm=True, ai_advice=True), "GEN-006")
+check(not _adv_f2.ai_advised and _adv_f2.status == "需人工确认", "AI 预审：引文无法回验 → 不保存建议，维持需人工确认")
+
+# ============================================================================
+print("[用例 15] LLM 客户端连接测试（不联网，mock requests）")
+from core.llm import LLMClient as _LLMClient
+from unittest.mock import patch as _patch
+
+import requests as _requests
+
+
+class _Resp:
+    def __init__(self, status=200, payload=None, text=""):
+        self.status_code = status
+        self._payload = payload
+        self.text = text
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("no json")
+        return self._payload
+
+
+_seen = {}
+
+
+def _fake_post(url, headers=None, json=None, timeout=None):
+    _seen.update({"url": url, "json": json, "headers": headers, "timeout": timeout})
+    return _Resp(200, {"model": "deepseek-chat", "choices": [{"message": {"content": "OK"}}]})
+
+
+with _patch("core.llm.requests.post", side_effect=_fake_post):
+    _tc_ok = _LLMClient(api_key="sk-test", base_url="https://api.example.com/", model="m1").test_connection()
+check(_tc_ok.get("ok") and _seen["url"] == "https://api.example.com/chat/completions"
+      and _seen["json"]["model"] == "m1" and _seen["json"]["max_tokens"] <= 10
+      and _seen["headers"]["Authorization"] == "Bearer sk-test" and "连接成功" in _tc_ok.get("message", ""),
+      f"API 连接测试：成功路径（地址/模型/最小 max_tokens/耗时 {_tc_ok.get('latency_ms')} ms）")
+with _patch("core.llm.requests.post", return_value=_Resp(401, {"error": {"message": "Authentication Fails"}})):
+    _tc_401 = _LLMClient(api_key="sk-bad", base_url="https://api.example.com").test_connection()
+check(not _tc_401.get("ok") and "401" in _tc_401.get("message", "") and "API Key" in _tc_401.get("message", ""),
+      f"API 连接测试：HTTP 401 → 提示 API Key 无效（{_tc_401.get('message', '')[:46]}）")
+with _patch("core.llm.requests.post", side_effect=_requests.exceptions.Timeout("t")):
+    _tc_to = _LLMClient(api_key="sk-test", base_url="https://api.example.com").test_connection(timeout=3)
+check(not _tc_to.get("ok") and "超时" in _tc_to.get("message", ""), "API 连接测试：超时 → 返回可读错误信息")
+_tc_nokey = _LLMClient(api_key="", base_url="https://api.example.com").test_connection()
+check(not _tc_nokey.get("ok") and "API Key" in _tc_nokey.get("message", ""), "API 连接测试：未填 API Key → 直接提示，不发请求")
+
+# ============================================================================
+print("[用例 16] OCR 防卡死：渲染上限 / 图片原像素 / 超时短路 / 超时回退 / 管线复用")
+import shutil as _shutil16
+import tempfile as _tempfile16
+import time as _time16
+
+import numpy as _np16
+
+from core import loader as _ld16
+from core import ocr as _ocr16
+from core import pipeline as _pl16
+
+# 16.1 渲染计划：A4@200 保持；A4@360、巨页、手机原图触发上限
+_p200 = _ld16._ocr_render_plan(595.28, 841.89, 200)
+_p360 = _ld16._ocr_render_plan(595.28, 841.89, 360)
+_pbig = _ld16._ocr_render_plan(6000, 8000, 200)
+_pphone = _ld16._ocr_render_plan(3000, 4000, 72)
+check(not _p200["capped"] and abs(_p200["eff_dpi"] - 200) < 1 and 1600 <= max(_p200["w"], _p200["h"]) <= 2400,
+      f"OCR 渲染计划：A4@200DPI 不降采样（{_p200['w']}x{_p200['h']}）")
+check(_p360["capped"] and max(_p360["w"], _p360["h"]) <= _ld16.OCR_MAX_SIDE,
+      f"OCR 渲染计划：A4@360DPI 自动压到单边 {_ld16.OCR_MAX_SIDE}px 内（{_p360['w']}x{_p360['h']}，等效 {_p360['eff_dpi']} DPI）")
+check(_pbig["capped"] and max(_pbig["w"], _pbig["h"]) <= _ld16.OCR_MAX_SIDE
+      and _pbig["w"] * _pbig["h"] <= _ld16.OCR_MAX_PIXELS + 1,
+      f"OCR 渲染计划：6000x8000pt 巨页受限在 {_pbig['w']}x{_pbig['h']}（{_pbig['w'] * _pbig['h'] / 1e6:.1f} MP）")
+check(_pphone["capped"] and max(_pphone["w"], _pphone["h"]) <= _ld16.OCR_MAX_SIDE
+      and _pphone["w"] * _pphone["h"] <= _ld16.OCR_MAX_PIXELS + 1,
+      f"OCR 渲染计划：3000x4000 手机原图按 72DPI 也受上限约束（{_pphone['w']}x{_pphone['h']}）")
+
+# 16.2 图片通道：按原始像素 1:1 OCR（不再被 200/220 DPI 放大），坐标仍落在原页面上
+_tmp16 = _tempfile16.mkdtemp(prefix="ia_selftest_ocr_")
+try:
+    from PIL import Image as _Image16
+    _png16 = os.path.join(_tmp16, "t.png")
+    _Image16.new("L", (400, 600), 255).save(_png16)
+    _orig_ocr16 = _ld16.ocr_image
+    _ld16.ocr_image = lambda arr, timeout=None: [("测试条款文本", [10.0, 20.0, 100.0, 40.0])]
+    try:
+        _ev16 = []
+        _doc16 = _ld16.load_document(_png16, dpi=220, progress=lambda d, n, m: _ev16.append((d, n, m)))
+    finally:
+        _ld16.ocr_image = _orig_ocr16
+    _l16 = _doc16.lines[0] if _doc16.lines else None
+    check(_l16 is not None and _l16.text == "测试条款文本"
+          and abs(_l16.bbox[0] - 10.0) < 0.01 and abs(_l16.bbox[2] - 100.0) < 0.01,
+          f"图片通道按原始像素 OCR：400x600 图片的 bbox 不被 220 DPI 缩放（{tuple(round(v, 1) for v in _l16.bbox) if _l16 else None}）")
+    check(_doc16.page_sizes == [(400.0, 600.0)] and _ev16 and _ev16[0][:2] == (0, 1) and _ev16[-1][:2] == (1, 1),
+          "图片通道：页面尺寸=原像素尺寸，OCR 进度回调 0/1 → 1/1")
+
+    # 16.3 单页超时保护 + 超时后短路
+    class _SlowEng16:
+        def __init__(self):
+            self.calls = 0
+            self.release = _ocr16.threading.Event()
+
+        def __call__(self, arr):
+            self.calls += 1
+            self.release.wait(5.0)
+            return (None, None)
+
+    _saved16 = (_ocr16._engine, _ocr16._error, dict(_ocr16._tune_info))
+    try:
+        _slow16 = _SlowEng16()
+        _ocr16._engine, _ocr16._error = _slow16, None
+        _ocr16.reset_ocr_state()
+        _t0 = _time16.time()
+        _raised16 = False
+        try:
+            _ocr16.ocr_image(_np16.zeros((8, 8), dtype=_np16.uint8), timeout=0.15)
+        except _ocr16.OCRTimeout:
+            _raised16 = True
+        _dt16 = _time16.time() - _t0
+        check(_raised16 and _dt16 < 1.0 and _ocr16.engine_status()["stalled"],
+              f"OCR 单页超时保护：0.15s 超时即抛 OCRTimeout 并标记 stalled（实际耗时 {_dt16:.2f}s）")
+        _t1 = _time16.time()
+        _raised16b = False
+        try:
+            _ocr16.ocr_image(_np16.zeros((8, 8), dtype=_np16.uint8))
+        except _ocr16.OCRTimeout:
+            _raised16b = True
+        check(_raised16b and (_time16.time() - _t1) < 0.2 and _slow16.calls == 1,
+              f"OCR 超时后短路：后续调用立即跳过、不再进入引擎（引擎调用 {_slow16.calls} 次）")
+        _slow16.release.set()
+        _time16.sleep(0.05)
+    finally:
+        _ocr16._engine, _ocr16._error, _ocr16._tune_info = _saved16
+        _ocr16.reset_ocr_state()
+
+    class _OkEng16:
+        def __call__(self, arr):
+            return ([([[0, 0], [80, 0], [80, 16], [0, 16]], "测试行", 0.99)], None)
+
+    try:
+        _ocr16._engine, _ocr16._error = _OkEng16(), None
+        _ocr16.reset_ocr_state()
+        _res16 = _ocr16.ocr_image(_np16.zeros((8, 8), dtype=_np16.uint8), timeout=1.0)
+        _st16 = _ocr16.engine_status()
+    finally:
+        _ocr16._engine, _ocr16._error, _ocr16._tune_info = _saved16
+        _ocr16.reset_ocr_state()
+    check(_res16 == [("测试行", [0.0, 0.0, 80.0, 16.0])] and _st16["stalled"] is False,
+          "OCR 正常路径：结果解析不变（文本 + 合并后 bbox），stalled=False")
+
+    # 16.4 扫描件单页超时 → 跳过其余页 OCR、退回文本层并写入说明
+    _pdf16 = os.path.join(_tmp16, "scan2.pdf")
+    _pd16 = _ld16.fitz.open()
+    _pd16.new_page(width=595, height=842)
+    _pd16.new_page(width=595, height=842)
+    _pd16.save(_pdf16)
+    _pd16.close()
+    _calls16 = {"n": 0}
+    _orig_ocr16 = _ld16.ocr_image
+
+    def _boom16(arr, timeout=None):
+        _calls16["n"] += 1
+        raise _ocr16.OCRTimeout("模拟单页超时")
+
+    _ld16.ocr_image = _boom16
+    try:
+        _d16b = _ld16.load_document(_pdf16, dpi=150)
+    finally:
+        _ld16.ocr_image = _orig_ocr16
+    check(_d16b.ocr_timeout and _calls16["n"] == 1
+          and any("OCR 超时" in x for x in _d16b.notes) and any("跳过其余页面" in x for x in _d16b.notes),
+          f"扫描件 OCR 超时回退：第 1 页超时后不再 OCR 第 2 页（OCR 调用 {_calls16['n']} 次），notes 写入超时说明")
+
+    # 16.5 管线复用已解析文档（避免扫描件被识别 + 审查两次 OCR），并透传进度回调
+    _cp16 = load_checkpoints([packs["common.yaml"]], regs)[:1]
+    _fake_doc16 = _Doc(filename="t.pdf", page_count=1, kind="text",
+                       lines=[_Line(page=1, text="第一条 测试", bold=True)])
+    _saved_ld16 = _pl16.load_document
+
+    def _fail_ld16(*a, **k):
+        raise AssertionError("doc 已传入时不应再次 load_document")
+
+    _pl16.load_document = _fail_ld16
+    try:
+        _r16 = _pl16.run_audit_file("t.pdf", _cp16, doc=_fake_doc16, use_llm=False)
+    finally:
+        _pl16.load_document = _saved_ld16
+    check(len(_r16["findings"]) == 1 and _r16["doc"] is _fake_doc16,
+          "run_audit_file(doc=...)：复用已解析文档，跳过重复加载/OCR")
+
+    _seen16 = {}
+
+    def _capture_ld16(*a, **k):
+        _seen16.update(k)
+        return _fake_doc16
+
+    _pl16.load_document = _capture_ld16
+    try:
+        _pl16.run_audit_file("t.pdf", _cp16, use_llm=False, progress=lambda d, n, m: None)
+    finally:
+        _pl16.load_document = _saved_ld16
+    check("progress" in _seen16 and callable(_seen16["progress"]),
+          "run_audit_file(progress=...)：OCR 进度回调透传给 load_document")
+finally:
+    _shutil16.rmtree(_tmp16, ignore_errors=True)
 
 print()
 if fails:
