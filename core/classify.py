@@ -476,6 +476,113 @@ def classify_text(text: str, zone: str = "", cfg: Optional[dict] = None) -> Clas
         return _degraded(f"{type(exc).__name__}: {exc}")
 
 
+# ------------------------------------------------------------------ 按文件内容筛选要点包
+def content_pack_filter(doc, pack_files: Iterable[str], cfg: Optional[dict] = None
+                        ) -> Tuple[List[str], List[dict], dict]:
+    """按**文件内容**筛选要点包：剔除与文件内容明显不符的包（错域 / 类型无内容支持）。
+
+    判定直接复用 classify_document(doc) 的内容结论（门控 → 判域 → 名称命中 / 正文词频）：
+    - 通用包：只保留与文件所属领域一致的通用包（银行合同剔除保险通用包 `common.yaml`，保险合同剔除
+      `bank_general.yaml`；混合领域两者均保留）；
+    - 业务包：只保留分类器按内容选中的业务包（business_packs）与正文候选（alternatives，弱支持）；
+      其余同域业务包剔除并在原因中给出正文词频得分（T-08「正文无类型线索、仅通用包」时尊重人工所选同域业务包）；
+    - 错域业务包一律剔除；
+    - 非合同 / 文本不足 / 领域未知 / 识别降级：内容不足以判断，原样保留不剔除；
+    - 不在 contract_types.yaml / 要点包目录中的未知包文件：不拦截。
+
+    :return: (kept 保留文件列表（保持传入顺序）, dropped 剔除信息 [{file,pack,label,domain,reason}], info 判定摘要)
+    """
+    cfg = cfg if cfg is not None else (_get_cfg() or {})
+    files: List[str] = []
+    for f in pack_files or []:
+        ff = _pack_file(f)
+        if ff and ff not in files:
+            files.append(ff)
+    info = {"applied": False, "gate": "", "domain": "", "primary": "", "confidence": "",
+            "rules": [], "note": "", "kept": list(files), "dropped": []}
+    if not files or not cfg:
+        info["note"] = "无可筛选的要点包或类型词表不可用"
+        return list(files), [], info
+    res = classify_document(doc, cfg)
+    ev = res.evidence or {}
+    rules = list(ev.get("rules") or [])
+    info.update({"gate": res.gate, "domain": res.domain, "primary": res.primary,
+                 "confidence": res.confidence, "rules": rules})
+    if res.gate != "合同" or res.domain not in ("保险", "银行", "混合"):
+        info["note"] = (f"文件内容未形成可判定的合同类型（门控={res.gate}，领域={res.domain}），"
+                        "不做内容筛选，按所选要点包审查")
+        return list(files), [], info
+
+    by_pid, _ = _type_maps(cfg)
+    plist = {p["file"]: p for p in list_packs()}
+    domains = list(cfg.get("domains") or {})
+    gen_dom = {str((cfg["domains"].get(d) or {}).get("general_pack") or ""): d
+               for d in domains if (cfg["domains"].get(d) or {}).get("general_pack")}
+    allowed_doms = ["保险", "银行"] if res.domain == "混合" else [res.domain]
+    gen_ok = {f for f, d in gen_dom.items() if d in allowed_doms}
+    chosen = set(res.business_packs or [])
+    alt = {str(a.get("pack") or "") for a in (res.alternatives or []) if a.get("pack")}
+    has_biz_evidence = bool(chosen or alt)
+    t08_no_clue = ("T-08" in rules) and not has_biz_evidence  # 正文无类型线索：同域业务包尊重人工选择
+    scores = ev.get("scores") or {}
+
+    # 内容依据说明（写进剔除原因）
+    bits = []
+    th = ev.get("title_hits") or []
+    terms = [h.get("term") for h in th if h.get("term")]
+    if terms:
+        bits.append("名称/正文命中「" + "、".join(dict.fromkeys(terms)) + "」")
+    strong = ev.get("strong") or {}
+    st = "、".join(f"{k}特征词 {len(v)} 种" for k, v in strong.items() if v)
+    if st:
+        bits.append(st)
+    ev_txt = "，".join(bits) or "无显著领域特征"
+
+    def _label(f: str) -> str:
+        pid = _pack_id(f)
+        return (by_pid.get(pid) or {}).get("label") or (plist.get(f) or {}).get("label") or pid
+
+    def _domain(f: str) -> str:
+        pid = _pack_id(f)
+        if f in gen_dom:
+            return gen_dom[f]
+        t = by_pid.get(pid)
+        if t:
+            return str(t.get("domain") or "")
+        return str((plist.get(f) or {}).get("domain") or "")
+
+    kept: List[str] = []
+    dropped: List[dict] = []
+    for f in files:
+        pid = _pack_id(f)
+        lab, pdom = _label(f), _domain(f)
+        if f in gen_dom:  # 通用包：按领域
+            if f in gen_ok:
+                kept.append(f)
+            else:
+                dropped.append({"file": f, "pack": pid, "label": lab, "domain": pdom,
+                                "reason": f"文件内容判定为{res.domain}合同（{ev_txt}），不适用{pdom}通用包"})
+            continue
+        if pid in by_pid:  # 业务包
+            if pid in chosen or pid in alt:
+                kept.append(f)
+            elif pdom not in allowed_doms:
+                dropped.append({"file": f, "pack": pid, "label": lab, "domain": pdom,
+                                "reason": f"文件内容判定为{res.domain}合同（{ev_txt}），不适用{pdom}业务包"})
+            elif t08_no_clue:
+                kept.append(f)
+            else:
+                sc = float(scores.get(pid, 0.0) or 0.0)
+                dropped.append({"file": f, "pack": pid, "label": lab, "domain": pdom,
+                                "reason": f"文件内容未体现该类型特征（名称未命中，正文词频 {sc} 分且不在识别候选内）"})
+            continue
+        kept.append(f)  # 未知包不拦截
+    info.update({"applied": True, "kept": list(kept), "dropped": dropped})
+    if t08_no_clue:
+        info["note"] = "正文无具体类型线索（T-08）：仅校验领域，同域业务包按人工选择保留"
+    return kept, dropped, info
+
+
 def resolve_packs(result: ClassifyResult, packs=None, cfg: Optional[dict] = None) -> List[str]:
     """结果 → 要点包文件列表：通用包（随域自动带）+ 业务包；只返回实际存在的包文件。"""
     if result.gate != "合同":

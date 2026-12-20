@@ -144,6 +144,10 @@ class MockState:
             self.by_task: Dict[str, int] = {}
             self.last: Dict[str, Any] = {}
             self.faults: Dict[str, Any] = dict(_DEFAULT_FAULTS)
+            self.max_prompt_chars = 0
+            self.max_prompt_chars_task = ""
+            self.max_user_chars = 0
+            self.prompt_chars_by_task: Dict[str, int] = {}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -179,13 +183,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0]
         if path == "/__stats":
-            with self.state.lock:
-                data = {
-                    "requests": self.state.requests,
-                    "by_task": dict(self.state.by_task),
-                    "last": dict(self.state.last),
-                    "faults": dict(self.state.faults),
-                }
+            data = self.state.stats()
             self._send_json(200, data)
             return
         self._send_json(404, {"error": {"message": "not found", "type": "invalid_request_error"}})
@@ -246,9 +244,18 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             task = "chat"
 
+        prompt_chars = len(system) + len(user)
         with self.state.lock:
             self.state.requests += 1
             self.state.by_task[task] = self.state.by_task.get(task, 0) + 1
+            if prompt_chars > self.state.max_prompt_chars:
+                self.state.max_prompt_chars = prompt_chars
+                self.state.max_prompt_chars_task = task
+            if len(user) > self.state.max_user_chars:
+                self.state.max_user_chars = len(user)
+            prev = int(self.state.prompt_chars_by_task.get(task) or 0)
+            if prompt_chars > prev:
+                self.state.prompt_chars_by_task[task] = prompt_chars
             self.state.last = {
                 "task": task,
                 "model": body.get("model"),
@@ -368,7 +375,11 @@ class MockServerHandle:
 def _state_stats(self: MockState) -> Dict[str, Any]:
     with self.lock:
         return {"requests": self.requests, "by_task": dict(self.by_task),
-                "last": dict(self.last), "faults": dict(self.faults)}
+                "last": dict(self.last), "faults": dict(self.faults),
+                "max_prompt_chars": self.max_prompt_chars,
+                "max_prompt_chars_task": self.max_prompt_chars_task,
+                "max_user_chars": self.max_user_chars,
+                "prompt_chars_by_task": dict(self.prompt_chars_by_task)}
 
 
 def _state_set_faults(self: MockState, **faults: Any) -> None:

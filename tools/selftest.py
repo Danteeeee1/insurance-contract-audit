@@ -232,9 +232,9 @@ for bf in bank_files:
 bank_cps = load_checkpoints([packs[f] for f in bank_files], regs)
 cnt = Counter(cid.split("-")[0] for cid in (c["id"] for c in bank_cps))
 check(cnt.get("BGEN") == 30, f"通用包 30 条（实际 {cnt.get('BGEN')}）")
-check(cnt.get("BLOAN") == 20 and cnt.get("BGUA") == 20 and cnt.get("BCC") == 20,
-      f"借款/担保/信用卡各 20 条（实际 {cnt.get('BLOAN')}/{cnt.get('BGUA')}/{cnt.get('BCC')}）")
-check(len(bank_cps) == 90, f"银行要点合计 90 条（实际 {len(bank_cps)}）")
+check(cnt.get("BLOAN") == 21 and cnt.get("BGUA") == 20 and cnt.get("BCC") == 20,
+      f"借款/担保/信用卡 21/20/20 条（实际 {cnt.get('BLOAN')}/{cnt.get('BGUA')}/{cnt.get('BCC')}）")
+check(len(bank_cps) == 91, f"银行要点合计 91 条（实际 {len(bank_cps)}）")
 all_problems = validate_packs(regs)
 check(not all_problems, f"全部 12 个要点包校验通过（id 唯一 / basis 无断链 / method 合法），问题 {len(all_problems)} 个")
 if all_problems:
@@ -498,9 +498,9 @@ if os.path.isdir(pub_dir):
                 check(by10.get("BGUA-001") == "不适用" and by10.get("BGUA-015") == "通过",
                       f"  抵押合同：BGUA-001 不适用、BGUA-015 通过（实际 {by10.get('BGUA-001')}/{by10.get('BGUA-015')}）")
     pm10 = {p["file"]: p for p in list_packs()}
-    check(pm10["bank_general.yaml"]["version"] == "1.0.2" and pm10["bank_loan.yaml"]["version"] == "1.0.2"
+    check(pm10["bank_general.yaml"]["version"] == "1.0.2" and pm10["bank_loan.yaml"]["version"] == "1.1.0"
           and pm10["bank_guarantee.yaml"]["version"] == "1.0.1",
-          "银行三包版本记为 v1.0.2 / v1.0.2 / v1.0.1（changelog 已追加）")
+          "银行三包版本记为 v1.0.2 / v1.1.0 / v1.0.1（changelog 已追加）")
 
 print("[用例 11] T0' 样例工厂：6 份合成 DOCX 与 manifest 一致 + 无模型基线真值 + Anchor 接口")
 import hashlib as _hashlib
@@ -842,8 +842,8 @@ class _FakeAI:
 
 # 13.1 要点包目录（供模型选包/适用性判断）
 _cat = _pack_catalog()
-check(len(_cat) == 12 and sum(len(v["checkpoints"]) for v in _cat.values()) == 200,
-      f"要点包目录 12 包 200 条（实际 {len(_cat)} 包 / {sum(len(v['checkpoints']) for v in _cat.values())} 条）")
+check(len(_cat) == 12 and sum(len(v["checkpoints"]) for v in _cat.values()) == 207,
+      f"要点包目录 12 包 207 条（实际 {len(_cat)} 包 / {sum(len(v['checkpoints']) for v in _cat.values())} 条）")
 
 # 13.2 AI 选包：纠正规则多选（车险被同时带上 property_liability）+ 跳过要点白名单校验
 _ai_doc = _Doc(filename="车险测试.pdf", page_count=2, kind="text", lines=[
@@ -1597,6 +1597,496 @@ try:
           f"S4-04 未锚定项单独计数（{_stat04.get('n_unresolved')} 项：{_stat04.get('unanchored_ids')}）")
 finally:
     _shutil18.rmtree(_t2_tmp, ignore_errors=True)
+
+# ============================================================================
+print("[用例 19] PDF→DOCX 文本行级转换：同文/加粗保留/双通道状态一致/锚定")
+import shutil as _shutil19
+import tempfile as _temp19
+
+from core.anchor import is_anchored as _anch19
+from tools.pdf_to_docx import convert_pdf as _pdf2docx
+
+_tmp19 = _temp19.mkdtemp(prefix="ia_p2d_")
+try:
+    _p19 = os.path.join(SAMPLE, "sample_critical_illness_text.pdf")
+    _d19p = os.path.join(_tmp19, "sample_critical_illness_text.docx")
+    _cv19 = _pdf2docx(_p19, _d19p)
+    _dp19 = load_document(_p19)
+    _dd19 = load_document(_d19p)
+    check(_cv19["paragraphs"] > 50 and _dd19.kind == "docx" and _cv19["bold_paragraphs"] > 0,
+          f"转换成功：段落 {_cv19['paragraphs']}、加粗段 {_cv19['bold_paragraphs']}、{_cv19['elapsed']}s")
+    _tp19 = [l.text.strip() for l in _dp19.body_lines if l.text.strip()]
+    _td19 = [l.text.strip() for l in _dd19.body_lines if l.text.strip()]
+    check(_tp19 == _td19,
+          f"DOCX 文本行与 PDF body_lines 逐行一致（{len(_td19)}/{len(_tp19)} 行，目录页已剔除）")
+    _c19 = load_checkpoints([packs["common.yaml"], packs["critical_illness.yaml"]], regs)
+    _r19p = _pipeline.run_audit_file(_p19, _c19, use_llm=False)
+    _r19d = _pipeline.run_audit_file(_d19p, _c19, use_llm=False)
+    _m19p = {f.cid: f.status for f in _r19p["findings"]}
+    _m19d = {f.cid: f.status for f in _r19d["findings"]}
+    check(_m19p == _m19d, f"双通道要点状态完全一致（{len(_m19d)} 条要点）")
+    _ev19 = [e for f in _r19d["findings"] for e in f.evidence]
+    check(bool(_ev19) and all(_anch19(e) and e.get("kind") == "docx" for e in _ev19),
+          f"DOCX 证据全部为 docx 锚点（{len(_ev19)} 条）")
+finally:
+    _shutil19.rmtree(_tmp19, ignore_errors=True)
+
+# ============================================================================
+print("[用例 20] T3 长文档上下文预算：阈值 / 窗口节选 / Top-K 路由 / prompt 上限 / 锚点不截断")
+import json as _json20
+
+from core import batch as _B20
+from core.llm import LLMClient as _LLM20
+from core.loader import Document as _Doc20, Line as _Line20
+from tools.mock_openai_server import start_mock_server as _sm20
+
+_t3_01 = load_document(os.path.join(SAMPLE, "step4", "docx", "S4-01_一手住房贷款合同_公开底本转制.docx"))
+_t3_02 = load_document(os.path.join(SAMPLE, "step4", "docx", "S4-02_个人借款合同_已知问题版.docx"))
+_t3_06 = load_document(os.path.join(SAMPLE, "step4", "docx", "S4-06_变体_超长条款.docx"))
+_t3_c01, _t3_c02, _t3_c06 = _B20.doc_text_chars(_t3_01), _B20.doc_text_chars(_t3_02), _B20.doc_text_chars(_t3_06)
+check(max(_t3_c01, _t3_c02, _t3_c06) < 25000
+      and not _B20.should_batch(_t3_01) and not _B20.should_batch(_t3_02) and not _B20.should_batch(_t3_06),
+      f"阈值：S4-01({_t3_c01})/S4-02({_t3_c02})/S4-06({_t3_c06}) 均 < 25,000 字 → 不触发预算路径")
+check(not _B20.should_batch(_t3_01, _B20.BatchConfig(enabled=False)), "batch.enabled=false 可关闭预算路径")
+
+_t3_cfg = _B20.BatchConfig.from_any({"char_threshold": 30000, "top_k": 6, "neighbor": 0,
+                                     "max_chars": 8000, "prompt_ratio": 0.75, "max_ctx": 8000})
+check(_t3_cfg.char_threshold == 30000 and _t3_cfg.top_k == 6 and _t3_cfg.neighbor == 0
+      and _t3_cfg.effective_max_ctx() == 8000 and _t3_cfg.prompt_budget_chars() == 6000,
+      "BatchConfig 解析与预算计算：max_ctx×prompt_ratio（8000×0.75=6000）")
+check(_B20.split_keywords(["保险金申请|保险金的申请", "保险金的申请", "x"]) == ["保险金申请", "保险金的申请"],
+      "关键词展开：| 备选拆分 + 去重 + 过滤过短项")
+
+# ---- 4 万字合成文档
+_t3_lines = []
+for _i in range(1, 41):
+    _t3_lines.append(_Line20(page=1 + _i // 8, text=f"第{_i}条 条款{_i}", bold=True))
+    _body = (f"本合同双方就第{_i}项事项约定如下，保险金申请应当提交完整材料，保险人应当在三十日内作出核定。"
+             + "本条款还就保险费的交纳、保险责任的起止、责任免除的说明以及合同解除的相关事宜作出约定。" * 22)
+    if _i == 37:
+        _body += "保险人不得以默认勾选方式搭售附加险。本合同犹豫期为十五日。"
+    _t3_lines.append(_Line20(page=1 + _i // 8, text=_body, bold=False))
+_t3_lines.append(_Line20(page=6, text="第四十一条 等待期与核定", bold=True))
+_t3_lines.append(_Line20(page=6, text="本合同等待期为六十日；核定时限为五日。", bold=False))
+_t3_doc = _Doc20(filename="long_synthetic.pdf", page_count=7, kind="text", lines=_t3_lines)
+_t3_clauses = parse_clauses(_t3_doc)
+_t3_chars = _B20.doc_text_chars(_t3_doc)
+check(_t3_chars >= 40000 and _B20.should_batch(_t3_doc),
+      f"4 万字合成文本（{_t3_chars} 字 / {len(_t3_clauses)} 条）触发预算路径")
+
+# ---- ClauseIndex：Top-K + 邻居 + 文档顺序
+_t3_idx = _B20.ClauseIndex(_t3_clauses)
+_t3_pk = _t3_idx.route(["保险金", "给付"], top_k=2, neighbor=1)
+_t3_pos = [k for k, c in enumerate(_t3_clauses) if any(c is x for x in _t3_pk)]
+check(2 <= len(_t3_pk) <= 2 + 2 * 2 * 1 and _t3_pos == sorted(_t3_pos)
+      and len({id(x) for x in _t3_pk}) == len(_t3_pk),
+      f"Top-K 路由（K=2，前后各 1 邻居）：召回 {len(_t3_pk)} 条、按文档顺序、无重复")
+_t3_ctx, _t3_picked, _t3_st = _B20.build_context(_t3_clauses, ["保险金", "给付"], cfg=_t3_cfg, max_chars=2000)
+check(len(_t3_ctx) <= 2000 and _t3_st["chars"] == len(_t3_ctx) and len(_t3_picked) >= 1,
+      f"build_context 预算裁剪：{len(_t3_ctx)} ≤ 2000 字符（{_t3_st['blocks']} 块）")
+
+# ---- S4-06 超长条款：窗口节选（关键词在第 2,561 字）+ 锚点不截断
+_t3_long = next(c for c in parse_clauses(_t3_06) if len(c.text) > 5000)
+_t3_kw_pos = _t3_long.text.find("复利")
+_t3_ex = _B20.clause_excerpt(_t3_long.text, ["复利"], 1200)
+check(_t3_kw_pos > 1200 and "复利" in _t3_ex and len(_t3_ex) <= 1210 and "……" in _t3_ex,
+      f"S4-06 超长条款（{len(_t3_long.text)} 字）：关键词位于第 {_t3_kw_pos} 字仍被窗口节选（节选 {len(_t3_ex)} 字）")
+
+def _t3_mkcp(cid, title, method, params, level="中"):
+    return {"id": cid, "title": title, "level": level, "category": "测试", "method": method,
+            "params": params, "requirement": "这是一条用于测试的审查标准要求，描述应当如何约定。",
+            "suggestion": "建议修改相关条款内容。", "basis": [], "applies_to": [],
+            "_basis": [], "_domain": "保险", "_pack": "测试包", "_pack_id": "test",
+            "_pack_type": "业务", "_file": "test.yaml"}
+
+_t3_cps = [
+    _t3_mkcp("T3-001", "不得默认勾选", "keyword_absent",
+             {"phrases": ["默认勾选"], "retrieve": ["默认勾选", "搭售"]}, "高"),
+    _t3_mkcp("T3-002", "不得搭售附加险", "keyword_absent",
+             {"phrases": ["搭售附加险"], "retrieve": ["搭售", "附加险"]}, "中"),
+    _t3_mkcp("T3-003", "不得出现本合同解除表述", "keyword_absent",
+             {"phrases": ["本合同解除"], "retrieve": ["合同解除"]}, "高"),
+    _t3_mkcp("T3-004", "等待期明确约定", "keyword_present",
+             {"keywords": ["疾病等待期观察期"], "mode": "any", "retrieve": ["等待期"]}, "中"),
+    _t3_mkcp("T3-005", "宽限期明确约定", "numeric",
+             {"pattern": "宽限期[^。；\\n]{0,20}?(\\d{1,3})\\s*(?:日|天)",
+              "pattern_alt": "(\\d{1,3})\\s*(?:日|天)[^。；\\n]{0,10}?为?宽限期",
+              "op": "ge", "limit": 60, "unit": "日"}, "中"),
+    _t3_mkcp("T3-006", "犹豫期不少于15日", "numeric",
+             {"pattern": "犹豫期[^。；\\n]{0,20}?(\\d{1,3})\\s*(?:日|天)",
+              "pattern_alt": "(\\d{1,3})\\s*(?:日|天)[^。；\\n]{0,10}?为?犹豫期",
+              "op": "ge", "limit": 15, "unit": "日"}, "高"),
+    _t3_mkcp("T3-007", "保险金给付条件是否明确", "llm",
+             {"retrieve": ["保险金", "给付", "核定"], "ask": "判断给付条件是否明确"}, "中"),
+    _t3_mkcp("T3-008", "保险责任范围表述是否清晰", "llm",
+             {"retrieve": ["保险责任", "责任免除", "解除"], "ask": "判断责任范围是否清晰"}, "中"),
+]
+
+# ---- 4 万字合成文本：开/关预算规则结果一致（纯规则）
+_t3_rule_only = [c for c in _t3_cps if c["method"] != "llm"]
+_t3_off = run_audit(_t3_doc, _t3_clauses, _t3_rule_only, None, use_llm=False, batch={"enabled": False})
+_t3_on = run_audit(_t3_doc, _t3_clauses, _t3_rule_only, None, use_llm=False,
+                   batch={"char_threshold": 25000, "prompt_ratio": 0.8})
+check([(f.cid, f.status) for f in _t3_off] == [(f.cid, f.status) for f in _t3_on],
+      "4 万字合成文本：开/关上下文预算的规则结果一致（6 条）")
+
+_t3_h = _sm20(0)
+try:
+    def _t3_llm(max_ctx):
+        return _LLM20.from_config({
+            "providers": [{"name": "mock", "base_url": _t3_h.base_url, "model": "mock-t3",
+                           "api_key": "key-123456", "timeout": 5, "max_ctx": max_ctx,
+                           "compat": {"json_mode": "auto"}}],
+            "active": "mock", "retry": {"max": 1, "backoff_sec": 0.01},
+            "cache": {"enabled": False}})
+
+    # 40k 文档 + 8 要点（judge/recheck/review/recheck_pass/advice 全走）在 max_ctx=6000 下
+    _t3_h.reset()
+    _t3_llm_on = _t3_llm(6000)
+    _t3_fs_on = run_audit(_t3_doc, _t3_clauses, _t3_cps, _t3_llm_on, use_llm=True,
+                          ai_review=True, ai_recheck_pass=True, ai_advice=True,
+                          batch={"char_threshold": 25000, "prompt_ratio": 0.8})
+    _t3_st = _t3_h.stats()
+    _t3_budget = int(6000 * 0.8)
+    check(_t3_st["requests"] >= 5 and _t3_st["max_prompt_chars"] <= _t3_budget,
+          f"40,032 字合成文本（max_ctx=6000）：{_t3_st['requests']} 次请求，单次 prompt 最大 "
+          f"{_t3_st['max_prompt_chars']} 字符 ≤ 预算 {_t3_budget}（{_t3_st['max_prompt_chars_task']}）")
+    _t3_tasks = set(_t3_st["by_task"].keys())
+    check({"judge", "review", "recheck_pass", "advice"} <= _t3_tasks,
+          f"预算覆盖 judge/review/recheck_pass/advice 全链路（实际任务：{sorted(_t3_tasks)}）")
+
+    _t3_h.reset()
+    _t3_llm_off = _t3_llm(6000)
+    _t3_fs_off = run_audit(_t3_doc, _t3_clauses, _t3_cps, _t3_llm_off, use_llm=True,
+                           ai_review=True, ai_recheck_pass=True, ai_advice=True,
+                           batch={"enabled": False})
+    check([(f.cid, f.status) for f in _t3_fs_on] == [(f.cid, f.status) for f in _t3_fs_off],
+          "4 万字合成文本（mock LLM）：开/关上下文预算的 8 条要点状态一致")
+
+    # 管线标志：4 万字 → batch_used=True；S4-06 → False
+    _t3_h.reset()
+    _t3_pipe = _pipeline.run_audit_file("long_synthetic_t3.pdf", _t3_cps[:2], use_llm=True,
+                                        llm=_t3_llm(6000), doc=_t3_doc,
+                                        batch={"char_threshold": 25000, "prompt_ratio": 0.8})
+    check(_t3_pipe["batch_used"] is True and _t3_pipe["doc_chars"] == _t3_chars,
+          f"管线 batch_used=True（合成文本 {_t3_pipe['doc_chars']} 字）")
+
+    # S4-06（9,257 字，低于阈值）：走旧路径，仍保证 prompt ≤ max_ctx×0.8、超长条款锚点不截断
+    _t3_s406_cps = [
+        _t3_mkcp("T3-101", "贷款资金用途承诺", "keyword_present",
+                 {"keywords": ["资金回流至本人或者其关联方账户"], "mode": "any",
+                  "retrieve": ["资金用途", "资金回流"]}, "中"),
+        _t3_mkcp("T3-102", "资金用途语义", "llm",
+                 {"retrieve": ["资金用途", "提前到期", "复利"], "ask": "测试"}, "中"),
+    ]
+    _t3_h.reset()
+    _t3_r06 = _pipeline.run_audit_file(os.path.join(SAMPLE, "step4", "docx", "S4-06_变体_超长条款.docx"),
+                                       _t3_s406_cps, use_llm=True, llm=_t3_llm(32768),
+                                       doc=_t3_06, batch=None)
+    _t3_st06 = _t3_h.stats()
+    _t3_f101 = get(_t3_r06["findings"], "T3-101")
+    _t3_ev101 = (_t3_f101.evidence or [{}])[0] if _t3_f101 else {}
+    _t3_slice = ((_t3_ev101.get("text") or "")[_t3_ev101.get("char_start") or 0:
+                                                 _t3_ev101.get("char_end") or 0])
+    check(_t3_r06["batch_used"] is False and _t3_st06["max_prompt_chars"] <= int(32768 * 0.8),
+          f"S4-06（{_t3_r06['doc_chars']} 字 < 阈值）：batch_used=False，prompt 最大 "
+          f"{_t3_st06['max_prompt_chars']} ≤ {int(32768 * 0.8)}")
+    check(_t3_f101 is not None and _t3_f101.status == "通过" and "资金回流至本人或者其关联方账户" in _t3_slice
+          and _anch19(_t3_ev101),
+          f"S4-06 超长条款（8,102 字）锚点不截断：命中切片「{_t3_slice}」可回填原文")
+finally:
+    _t3_h.stop()
+
+# ============================================================================
+print("[用例 21] T5 四导出与界面：意见书 DOCX 结构 / 文件名规范 / 管线与 CLI 四件套 / 四按钮与失败不中断")
+import shutil as _shutil21
+import subprocess as _sub21
+import tempfile as _temp21
+
+from docx import Document as _DocxDoc21
+
+_ROOT21 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_T5_COLS = ["等级", "要点", "条款号", "原文摘录", "结论与理由", "依据", "修改建议"]
+_STAT_KEYS = ("总要点数", "红线不合规", "不合规", "疑似缺失", "需人工确认", "通过", "不适用")
+
+
+def _t5_text21(d):
+    return "\n".join(p.text for p in d.paragraphs) + "\n" + "\n".join(
+        c.text for t in d.tables for row in t.rows for c in row.cells)
+
+
+_t5_tmp21 = _temp21.mkdtemp(prefix="ia_t5_")
+try:
+    # 21.1 导出文件名规范
+    _t5_nm = _report.export_names(r"D:\x/借款 合同:v1?.docx")
+    _t5_stem = "借款 合同_v1"
+    check(_t5_nm == {
+        "opinion_docx": f"{_t5_stem}_意见书.docx",
+        "opinion_md": f"{_t5_stem}_意见书.md",
+        "ledger_csv": f"{_t5_stem}_台账.csv",
+        "annotated_docx": f"{_t5_stem}_批注版.docx",
+        "annotated_pdf": f"{_t5_stem}_批注版.pdf",
+    }, f"导出文件名规范：清理非法字符 + 统一主名 + 固定后缀（{_t5_nm['opinion_docx']} / {_t5_nm['ledger_csv']}）")
+    check(not any(ch in v for v in _t5_nm.values() for ch in '\\/:*?"<>|')
+          and _report.export_names("").get("opinion_docx") == "合同_意见书.docx"
+          and _report.export_names("合同.docx")["opinion_md"] == "合同_意见书.md",
+          "导出文件名无非法字符；空主名回落“合同”；同一原件四件主名一致")
+
+    # 21.2 管线四导出 + 意见书 DOCX 结构（S4-02 · DOCX 通道）
+    _t5_p02 = os.path.join(SAMPLE, "step4", "docx", "S4-02_个人借款合同_已知问题版.docx")
+    _t5_cps = load_checkpoints([packs[f] for f in ("common.yaml", "bank_general.yaml", "bank_loan.yaml")], regs)
+    _t5_r02 = _pipeline.run_audit_file(_t5_p02, _t5_cps, use_llm=False,
+                                       meta_extra={"contract_type": "借款合同", "confidence": "高",
+                                                   "route_source": "自动识别（规则）"})
+    _t5_d = _DocxDoc21(_io.BytesIO(_t5_r02.get("docx") or b""))
+    _t5_risk = next((t for t in _t5_d.tables if [c.text for c in t.rows[0].cells] == _T5_COLS), None)
+    _t5_nprob = _t5_r02["summary"].get("不合规", 0) + _t5_r02["summary"].get("疑似缺失", 0)
+    check(_t5_risk is not None and len(_t5_risk.rows) == _t5_nprob + 1 and _t5_nprob == 3,
+          f"意见书 DOCX 可被 python-docx 打开，风险清单表 7 列齐全且行数 = 问题项 {_t5_nprob} 条"
+          f"（实际 {len(_t5_risk.rows) - 1 if _t5_risk is not None else 0}）")
+    _t5_stats = next((t for t in _t5_d.tables if [c.text for c in t.rows[0].cells] == list(_STAT_KEYS)), None)
+    check(_t5_stats is not None
+          and [c.text for c in _t5_stats.rows[1].cells]
+          == [str(int(_t5_r02["summary"].get(k, 0))) for k in _STAT_KEYS]
+          and _t5_d.tables[0].rows[0].cells[0].text == "合同文件"
+          and _t5_d.tables[0].rows[3].cells[0].text == "合同类型"
+          and "借款合同" in _t5_d.tables[0].rows[3].cells[1].text,
+          f"意见书 DOCX 统计表与审查结果一致（总 {_t5_stats.rows[1].cells[0].text} / 需人工 "
+          f"{_t5_stats.rows[1].cells[4].text}），元信息表含合同文件与合同类型")
+    _t5_all = _t5_text21(_t5_d)
+    _t5_row23 = next((r for r in (_t5_risk.rows[1:] if _t5_risk is not None else [])
+                      if "BGEN-023" in r.cells[1].text), None)
+    check(_t5_row23 is not None and all(c.text.strip() for c in _t5_row23.cells)
+          and _t5_row23.cells[0].text == "红线" and "向亲友催收" in _t5_row23.cells[3].text
+          and "《" in _t5_row23.cells[5].text,
+          "风险清单行内容完整：等级=红线 / 原文摘录含命中句 / 结论与理由 / 依据含法规引用 / 修改建议")
+    check(all(x in _t5_all for x in ("合同条款预审意见书", "一、结论概览", "二、风险清单", "需人工确认项",
+                                     "通过项", "说明与免责", "附录：要点覆盖率与证据锚定", "未锚定项清单",
+                                     "不构成法律意见"))
+          and _t5_d.core_properties.title == "合同条款预审意见书",
+          "意见书 DOCX 六段结构齐全（标题/元信息/统计/风险清单/人工项/通过项/说明与免责/附录）")
+    check(_t5_r02.get("names", {}).get("opinion_docx") == "S4-02_个人借款合同_已知问题版_意见书.docx"
+          and _t5_r02["names"].get("annotated_docx") == "S4-02_个人借款合同_已知问题版_批注版.docx"
+          and len(_t5_r02.get("docx") or b"") > 5000,
+          "管线 run_audit_file 直接返回意见书 DOCX 字节流与四导出文件名（names）")
+
+    # 21.3 PDF 通道意见书同样生成（证据定位 = 第N页）
+    _t5_rpdf = _pipeline.run_audit_file(
+        os.path.join(SAMPLE, "sample_critical_illness_text.pdf"),
+        load_checkpoints([packs["common.yaml"], packs["critical_illness.yaml"]], regs), use_llm=False)
+    _t5_dpdf = _DocxDoc21(_io.BytesIO(_t5_rpdf.get("docx") or b""))
+    _t5_risk_pdf = next((t for t in _t5_dpdf.tables if [c.text for c in t.rows[0].cells] == _T5_COLS), None)
+    _t5_rtxt_pdf = "\n".join(c.text for row in _t5_risk_pdf.rows for c in row.cells) if _t5_risk_pdf is not None else ""
+    check(_t5_rpdf["channel"] == "pdf" and _t5_risk_pdf is not None and len(_t5_risk_pdf.rows) > 1
+          and "第" in _t5_rtxt_pdf and "页" in _t5_rtxt_pdf
+          and "电子文本 PDF" in _t5_dpdf.tables[0].rows[1].cells[1].text,
+          "PDF 通道同样生成意见书 DOCX：证据定位为“第N页”，文件类型=电子文本 PDF")
+
+    # 21.4 CLI 一次落盘四件套（S4-02 离线 + 批注）
+    _t5_cli_dir = os.path.join(_t5_tmp21, "cli")
+    _t5_cp = _sub21.run([sys.executable, os.path.join(_ROOT21, "tools", "run_cli.py"), _t5_p02,
+                         "--packs", "common,bank_general,bank_loan", "--no-llm", "--annotate",
+                         "--out", _t5_cli_dir],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_ROOT21)
+    _t5_files = sorted(os.listdir(_t5_cli_dir)) if os.path.isdir(_t5_cli_dir) else []
+    _t5_base = "S4-02_个人借款合同_已知问题版"
+    _t5_exp = sorted([f"{_t5_base}_意见书.docx", f"{_t5_base}_意见书.md",
+                      f"{_t5_base}_台账.csv", f"{_t5_base}_批注版.docx"])
+    _t5_mp = os.path.join(_t5_cli_dir, f"{_t5_base}_意见书.md")
+    _t5_md_txt = open(_t5_mp, encoding="utf-8").read() if os.path.exists(_t5_mp) else ""
+    _t5_cli_doc = (_DocxDoc21(os.path.join(_t5_cli_dir, f"{_t5_base}_意见书.docx"))
+                   if f"{_t5_base}_意见书.docx" in _t5_files else None)
+    check(_t5_cp.returncode == 1 and _t5_files == _t5_exp and _t5_cli_doc is not None
+          and any(t.rows[0].cells[0].text == "等级" for t in _t5_cli_doc.tables),
+          f"CLI 一次落盘四件套（rc=1 表示存在红线不合规，作门禁）：{_t5_files}")
+    check("批注版 DOCX 已随附" in _t5_md_txt and "批注版 PDF 已随附" not in _t5_md_txt,
+          "DOCX 通道意见书 Markdown 的随附说明为“批注版 DOCX”（不再误写批注版 PDF）")
+
+    # 21.5 界面（Streamlit AppTest，无头）：DOCX 通道样例 → 四按钮；单文件失败显示错误行不中断
+    from streamlit.testing.v1 import AppTest as _AppTest21
+    _at = _AppTest21.from_file(os.path.join(_ROOT21, "app.py"), default_timeout=180)
+    _at.run()
+    _tg = [t for t in _at.toggle if t.label == "启用语义审查"][0]
+    _tg.set_value(False).run()  # 强制离线，避免本机 config.yaml 的真实模型配置影响断言
+    _at.radio(key="doc_channel").set_value("Word 文档通道（DOCX）").run()
+    _btn = [b for b in _at.button if "DOCX 样例试跑" in b.label][0]
+    _btn.click().run()
+    _dls = [d.proto.label for d in _at.get("download_button") if d.proto.label[:1] in "①②③④"]
+    _res_ui = _at.session_state["results_by_channel"].get("docx") or []
+    check(not _at.exception and len(_dls) == 4 and "④ 批注版 DOCX" in _dls
+          and len(_res_ui) == 1 and len(_res_ui[0].get("docx") or b"") > 5000
+          and _res_ui[0].get("names", {}).get("opinion_docx") == f"{_t5_base}_意见书.docx",
+          f"AppTest DOCX 通道样例：四导出按钮 = {_dls}，会话内意见书 DOCX 与文件名规范生效")
+    check(any("文件名规范" in c.value for c in _at.caption),
+          "结果页说明含四导出文件名规范")
+
+    _orig_run = _pipeline.run_audit_file
+
+    def _t5_boom(*a, **k):
+        raise RuntimeError("模拟损坏文件")
+
+    try:
+        _pipeline.run_audit_file = _t5_boom
+        _btn2 = [b for b in _at.button if "DOCX 样例试跑" in b.label][0]
+        _btn2.click().run()
+        _err_txt = " ".join(e.value for e in _at.error)
+        _df_txt = " ".join(df.value.to_string() for df in _at.dataframe) if _at.dataframe else ""
+        _dl_after = [d.proto.label for d in _at.get("download_button") if d.proto.label[:1] in "①②③④"]
+        check(not _at.exception and "未完成" in _err_txt and "模拟损坏文件" in _df_txt and not _dl_after,
+              "批量单文件失败不中断：界面不崩溃，显示“未完成文件”错误行（文件/阶段/错误原因）")
+    finally:
+        _pipeline.run_audit_file = _orig_run
+
+    # 21.6 PDF 通道四按钮（批注版 PDF）
+    _at.radio(key="doc_channel").set_value("PDF / 图片通道（批注版 PDF）").run()
+    _btn3 = [b for b in _at.button if b.label == "用内置样例试跑"][0]
+    _btn3.click().run()
+    _dls_pdf = [d.proto.label for d in _at.get("download_button") if d.proto.label[:1] in "①②③④"]
+    _res_pdf = _at.session_state["results_by_channel"].get("pdf") or []
+    check(not _at.exception and len(_dls_pdf) == 4 and "④ 批注版 PDF" in _dls_pdf
+          and _res_pdf and _res_pdf[0].get("names", {}).get("annotated_pdf", "").endswith("_批注版.pdf"),
+          f"AppTest PDF 通道样例：四导出按钮 = {_dls_pdf}")
+finally:
+    _shutil21.rmtree(_t5_tmp21, ignore_errors=True)
+
+# ============================================================================
+print("[用例 22] 按文件内容筛选要点包：错域/无内容支持剔除 / 元信息重写 / T-08 / 界面提示 / CLI")
+import shutil as _shutil22
+import subprocess as _sub22
+import tempfile as _temp22
+
+from core.classify import content_pack_filter as _cpf22
+
+_root22 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_allp22 = [p["file"] for p in list_packs()]
+_t22_tmp = _temp22.mkdtemp(prefix="ia_t22_")
+try:
+    _t22_02 = os.path.join(SAMPLE, "step4", "docx", "S4-02_个人借款合同_已知问题版.docx")
+    _d22_02 = load_document(_t22_02)
+    _k22, _dr22, _i22 = _cpf22(_d22_02, _allp22)
+    _dr22_map = {d["file"]: d for d in _dr22}
+    check(_k22 == ["bank_general.yaml", "bank_loan.yaml"] and len(_dr22) == len(_allp22) - 2
+          and "不适用保险通用包" in _dr22_map["common.yaml"]["reason"]
+          and "未体现该类型特征" in _dr22_map["bank_guarantee.yaml"]["reason"],
+          f"S4-02（银行借款）12 包 → 仅保留 bank_general+bank_loan，剔除 {len(_dr22)} 个（common 错域、bank_guarantee 无内容支持）")
+    check(all("不适用保险业务包" in _dr22_map[f]["reason"] for f in ("critical_illness.yaml", "auto.yaml", "medical.yaml")),
+          "错域保险业务包（重疾/车险/医疗…）按领域剔除并给出内容依据")
+
+    _d22_ci = load_document(os.path.join(SAMPLE, "sample_critical_illness_text.pdf"))
+    _k22_ci, _dr22_ci, _ = _cpf22(_d22_ci, _allp22)
+    check(_k22_ci == ["common.yaml", "critical_illness.yaml"] and len(_dr22_ci) == len(_allp22) - 2,
+          f"重疾条款 PDF 12 包 → 仅保留 common+critical_illness（实际 {_k22_ci}）")
+
+    _d22_debit = load_document(os.path.join(SAMPLE, "violation_cases", "bank_general",
+                                            "01_宜商初字第0534号_中行长城借记卡章程.pdf"))
+    _k22_debit, _dr22_debit, _ = _cpf22(_d22_debit, _allp22)
+    check(_k22_debit == ["bank_general.yaml"] and len(_dr22_debit) == len(_allp22) - 1,
+          f"借记卡章程（银行通用类合同）→ 仅保留 bank_general，业务包全部剔除（实际 {_k22_debit}）")
+
+    # T-08：正文无具体类型线索 → 仅校验领域，同域业务包尊重人工选择
+    _t22_filler = "保险人 投保人 被保险人 受益人 兹经双方协商一致订立本合同 " * 12
+    _d22_t08 = _Doc(filename="T08测试.pdf", page_count=1, kind="text",
+                    lines=[_Line(page=1, text="合同", bold=False),
+                           _Line(page=1, text=_t22_filler, bold=False)])
+    _k22_t08, _dr22_t08, _i22_t08 = _cpf22(_d22_t08, ["common.yaml", "medical.yaml", "bank_loan.yaml"])
+    check("T-08" in (_i22_t08.get("rules") or []) and _k22_t08 == ["common.yaml", "medical.yaml"]
+          and [d["file"] for d in _dr22_t08] == ["bank_loan.yaml"],
+          f"T-08 正文无类型线索：同域业务包按人工保留，仅剔除错域包（保留 {_k22_t08}）")
+
+    # 非合同 / 文本不足：不做筛选
+    _d22_nc = _Doc(filename="通知.pdf", page_count=1, kind="text",
+                   lines=[_Line(page=1, text="关于召开年度工作会议的通知：请各部门准时参加。", bold=False)])
+    _k22_nc, _dr22_nc, _i22_nc = _cpf22(_d22_nc, ["common.yaml", "bank_loan.yaml"])
+    check(_k22_nc == ["common.yaml", "bank_loan.yaml"] and not _dr22_nc and not _i22_nc.get("applied"),
+          f"非合同 / 文本不足：内容不足以判断，原样保留不剔除（gate={_i22_nc.get('gate')}）")
+
+    _k22_uk, _dr22_uk, _ = _cpf22(_d22_02, ["custom_pack.yaml"])
+    check(_k22_uk == ["custom_pack.yaml"] and not _dr22_uk, "未知要点包文件不拦截（自定义/合成包原样保留）")
+
+    # 管线：过滤 + 元信息重写 + 意见书行 + 全剔除报错 + 可关闭
+    _t22_cps3 = load_checkpoints([packs[f] for f in ("common.yaml", "bank_general.yaml", "bank_loan.yaml")], regs)
+    _t22_r = _pipeline.run_audit_file(
+        _t22_02, _t22_cps3, use_llm=False, doc=_d22_02,
+        meta_extra={"packs": "通用条款合规、银行合同通用条款、银行借款合同", "version": "0.3.0、1.0.2、1.1.0"})
+    _t22_docx = _DocxDoc21(_io.BytesIO(_t22_r["docx"]))
+    _t22_mrows = {r.cells[0].text: r.cells[1].text for r in _t22_docx.tables[0].rows}
+    check(_t22_r["summary"]["总要点数"] == 51 and _t22_r["summary"]["不适用"] == 4
+          and _t22_r["meta"]["packs"] == "银行合同通用条款、银行借款合同"
+          and _t22_r["meta"]["version"] == "1.0.2、1.1.0"
+          and [d["file"] for d in _t22_r["packs_filtered"]] == ["common.yaml"],
+          "管线 S4-02（common+bank_general+bank_loan）：剔除保险通用包后 51 条（不适用 4），meta 重写为 bank_general+bank_loan")
+    check("按内容过滤要点包" in _t22_r["md"] and "不适用保险通用包" in _t22_r["md"]
+          and "按内容过滤要点包" in _t22_mrows and "通用条款合规（common.yaml）" in _t22_mrows["按内容过滤要点包"]
+          and _t22_mrows["适用要点包"].startswith("银行合同通用条款、银行借款合同"),
+          "意见书 Markdown / DOCX 写明“按内容过滤要点包”及原因，适用要点包仅为实际保留包")
+
+    _t22_only_common = load_checkpoints([packs["common.yaml"]], regs)
+    _t22_raised = ""
+    try:
+        _pipeline.run_audit_file(_t22_02, _t22_only_common, use_llm=False, doc=_d22_02)
+    except ValueError as exc:
+        _t22_raised = str(exc)
+    check("均与文件内容不符" in _t22_raised and "通用条款合规" in _t22_raised,
+          "所选要点包与内容全部不符（仅 common 审银行合同）→ 抛 ValueError 说明原因，不产出空报告")
+    _t22_off = _pipeline.run_audit_file(_t22_02, _t22_only_common, use_llm=False, doc=_d22_02, content_filter=False)
+    check(_t22_off["summary"]["总要点数"] == 24 and not _t22_off["packs_filtered"]
+          and "packs_dropped" not in _t22_off["meta"],
+          "content_filter=False 可关闭筛选（24 条 common 要点原样审查）")
+
+    # AI 选包结果同样按内容复核：误加同域但内容未体现的业务包会被剔除
+    _d22_auto = load_document(os.path.join(SAMPLE, "violation_cases", "auto",
+                                           "01_沪74民终841号_太保车险2020版条款.pdf"))
+    _clear_llm()
+    _t22_ai = _FakeAI(route={"gate": "合同", "domain": "保险", "packs": ["auto", "medical"],
+                             "skip_checkpoints": [], "reason": "测试：误加医疗包",
+                             "evidence": "本保险条款分为主险、附加险"})
+    _t22_cai = _pipeline.classify_loaded(_d22_auto, llm=_t22_ai, ai_select=True)
+    check(_t22_cai.packs == ["common.yaml", "auto.yaml"]
+          and "medical" not in (_t22_cai.business_packs or [])
+          and any("按文件内容过滤要点包" in n for n in ((_t22_cai.evidence or {}).get("notes") or [])),
+          f"AI 选包误加同域但内容未体现的 medical 包 → 内容复核剔除，仅保留 common+auto（实际 {_t22_cai.packs}）")
+
+    # CLI：打印内容筛选原因 / 全部剔除退出码 2 / --no-content-filter 关闭
+    _t22_cli = os.path.join(_t22_tmp, "cli")
+    _t22_c1 = _sub22.run([sys.executable, os.path.join(_root22, "tools", "run_cli.py"), _t22_02,
+                          "--packs", "common,bank_general,bank_loan", "--no-llm", "--out", _t22_cli],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
+    check(_t22_c1.returncode == 1 and "[内容筛选]" in _t22_c1.stdout
+          and "通用条款合规（common.yaml）" in _t22_c1.stdout and "总要点 51" in _t22_c1.stdout,
+          "CLI --packs 含错域包：打印 [内容筛选] 原因，按 51 条执行（rc=1 为红线不合规门禁）")
+    _t22_c2 = _sub22.run([sys.executable, os.path.join(_root22, "tools", "run_cli.py"), _t22_02,
+                          "--packs", "common", "--no-llm", "--out", _t22_cli],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
+    check(_t22_c2.returncode == 2 and "均与文件内容不符" in (_t22_c2.stdout + _t22_c2.stderr),
+          "CLI 所选包全部被内容筛选剔除 → 退出码 2 并说明原因，不产出报告")
+    _t22_c3 = _sub22.run([sys.executable, os.path.join(_root22, "tools", "run_cli.py"), _t22_02,
+                          "--packs", "common", "--no-llm", "--no-content-filter", "--out", _t22_cli],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
+    check(_t22_c3.returncode == 0 and "总要点 24" in _t22_c3.stdout,
+          "CLI --no-content-filter 关闭筛选后可审查 24 条（兼容旧行为）")
+
+    # 界面（AppTest，手动指定模式）：结果卡提示 + 仅错域包时报未完成文件
+    from streamlit.testing.v1 import AppTest as _AppTest22
+    _at22 = _AppTest22.from_file(os.path.join(_root22, "app.py"), default_timeout=180)
+    _at22.run()
+    [t for t in _at22.toggle if t.label == "启用语义审查"][0].set_value(False).run()
+    _at22.radio(key="doc_channel").set_value("Word 文档通道（DOCX）").run()
+    [r for r in _at22.radio if r.label == "选包方式"][0].set_value("手动指定").run()
+    [m for m in _at22.multiselect if m.label == "适用要点包"][0].set_value(
+        ["common.yaml", "bank_general.yaml", "bank_loan.yaml"]).run()
+    [b for b in _at22.button if "DOCX 样例试跑" in b.label][0].click().run()
+    _res22 = (_at22.session_state["results_by_channel"].get("docx") or [])
+    check(not _at22.exception and _res22 and _res22[0]["summary"]["总要点数"] == 51
+          and [d["file"] for d in _res22[0].get("packs_filtered", [])] == ["common.yaml"]
+          and any("按文件内容过滤要点包" in c.value and "不适用保险通用包" in c.value for c in _at22.caption),
+          "AppTest 手动模式选 common+bank_general+bank_loan 审 S4-02：结果卡提示已按内容剔除保险通用包，结论按 51 条")
+    [m for m in _at22.multiselect if m.label == "适用要点包"][0].set_value(["common.yaml"]).run()
+    [b for b in _at22.button if "DOCX 样例试跑" in b.label][0].click().run()
+    _d22_err = " ".join(df.value.to_string() for df in _at22.dataframe) if _at22.dataframe else ""
+    check(not _at22.exception and "均与文件内容不符" in _d22_err,
+          "AppTest 仅选错域包：作为“未完成文件”显示原因，界面不崩溃")
+finally:
+    _shutil22.rmtree(_t22_tmp, ignore_errors=True)
 
 print()
 if fails:

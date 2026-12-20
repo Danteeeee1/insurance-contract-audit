@@ -93,6 +93,8 @@ def load_config() -> dict:
         "llm": {"api_key": "", "base_url": "https://api.deepseek.com", "model": "deepseek-chat", "enabled": True,
                 "ai_select": True, "ai_review": True, "ai_recheck_pass": True, "ai_advice": True},
         "ocr": {"dpi": 220, "force": False},
+        "batch": {"enabled": True, "char_threshold": 25000, "top_k": 8, "neighbor": 1,
+                  "max_clauses": 25, "max_chars": 12000, "prompt_ratio": 0.8},
     }
     if os.path.exists(CONFIG_PATH):
         try:
@@ -211,6 +213,7 @@ def _refresh_result(r: dict) -> None:
     r["meta"] = meta
     r["md"] = report_mod.to_markdown(r["doc"], findings, r["summary"], meta)
     r["csv"] = report_mod.to_csv_bytes(findings, meta)
+    r["docx"] = report_mod.to_docx(r["doc"], findings, r["summary"], meta)
     an = r.get("annot") or {}
     if an.get("data") and r.get("channel") == CHANNEL_PDF and r.get("path"):
         opts = r.get("annot_opts") or {}
@@ -356,9 +359,9 @@ channel_label = st.radio(
 )
 channel = CHANNEL_DOCX if channel_label.startswith("Word") else CHANNEL_PDF
 st.caption(
-    "当前通道：PDF / 图片 → 证据 = 页码 + 坐标框，可导出批注版 PDF（原件不动）"
+    "当前通道：PDF / 图片 → 证据 = 页码 + 坐标框；四导出：意见书 DOCX / 意见书 Markdown / 台账 CSV / 批注版 PDF（原件不动）"
     if channel == CHANNEL_PDF else
-    "当前通道：Word（DOCX）→ 证据 = 段落号 + 字符区间（表格内段落带 tbl 地址），可导出意见书 Markdown / 台账 CSV / 批注版 DOCX（原件不动）"
+    "当前通道：Word（DOCX）→ 证据 = 段落号 + 字符区间（表格内段落带 tbl 地址）；四导出：意见书 DOCX / 意见书 Markdown / 台账 CSV / 批注版 DOCX（原件不动）"
 )
 
 # ---------------------------------------------------------------------- sidebar
@@ -373,7 +376,8 @@ with st.sidebar:
     route_mode = st.radio(
         "选包方式", ["自动识别（推荐）", "手动指定"], index=0, horizontal=True,
         help="自动：上传后识别合同类型 → 推荐要点包（通用包 + 业务包），可逐份增删；"
-             "低置信 / 非合同 / 混合类型不预选业务包，须人工确认。手动：完全沿用原有自选包方式。",
+             "低置信 / 非合同 / 混合类型不预选业务包，须人工确认。手动：完全沿用原有自选包方式。"
+             "无论自动推荐还是手动改选，审查前都会按文件内容复核要点包，剔除错域 / 内容未体现的包并在结果卡说明。",
     )
     auto_mode = route_mode.startswith("自动")
 
@@ -550,7 +554,8 @@ with tab_run:
             st.markdown("#### ① 识别与选包（逐份确认）")
             st.caption("规则识别只看文档开头名称区（PDF 取首页文本，Word 取开头文本；先剥离机构名）+ 正文词频佐证；"
                        "低置信 / 非合同 / 混合类型不预选业务包，须人工点选并勾选确认。"
-                       "（侧栏开启“AI 参与选包与适用性判断”可让模型复核选包）")
+                       "（侧栏开启“AI 参与选包与适用性判断”可让模型复核选包）"
+                       "审查前还会按文件内容复核要点包：错域（如银行合同带保险通用包）或内容未体现的类型包会被剔除，并在结果卡列明原因。")
         _seen_ids = {}
         for uf in uploaded:
             cph = st.empty()
@@ -758,6 +763,7 @@ with tab_run:
                 rb = {}
                 st.session_state["results_by_channel"] = rb
             results = []
+            failures = []  # 批量中未完成的文件（单文件失败不中断其他文件）
             prog = st.progress(0.0, text="准备中…")
             for i, plan in enumerate(plans):
                 name, path, files = plan["name"], plan["path"], plan["files"]
@@ -787,8 +793,11 @@ with tab_run:
                                        ai_recheck_pass=bool(llm and llm.enabled and ai_recheck_eff),
                                        ai_advice=bool(llm and llm.enabled and ai_advice_eff),
                                        skip_checkpoints=plan.get("skip"),
-                                       doc=plan.get("doc"), progress=_on_ocr)
+                                       doc=plan.get("doc"), progress=_on_ocr,
+                                       batch=cfg.get("batch"))
                 except Exception as exc:  # 单文件失败不中断其他文件
+                    failures.append({"file": name, "stage": "解析 / 审查",
+                                     "error": f"{type(exc).__name__}: {exc}"})
                     st.warning(f"{name} 审查失败（已跳过，不影响其他文件）：{type(exc).__name__}: {exc}")
                     continue
 
@@ -823,11 +832,16 @@ with tab_run:
                         "summary": r["summary"],
                         "md": r["md"],
                         "csv": r["csv"],
+                        "docx": r["docx"],
+                        "names": r.get("names") or report_mod.export_names(name),
                         "meta": r.get("meta") or {},
                         "elapsed": r["elapsed"],
                         "llm_error": r["llm_error"],
                         "used_llm": r["used_llm"],
                         "ai_stats": r.get("ai_stats") or {},
+                        "batch_used": bool(r.get("batch_used")),
+                        "doc_chars": int(r.get("doc_chars") or 0),
+                        "packs_filtered": list(r.get("packs_filtered") or []),
                         "annot": annot,
                         "annot_opts": {"with_review": bool(annotate_review),
                                        "include_passed": bool(annotate_all)},
@@ -845,13 +859,25 @@ with tab_run:
             prog.progress(1.0, text="完成")
             rb[channel] = results
             st.session_state["results_by_channel"] = rb
+            fb = st.session_state.get("failures_by_channel")
+            if not isinstance(fb, dict):
+                fb = {}
+            fb[channel] = failures
+            st.session_state["failures_by_channel"] = fb
             if llm and llm.last_error:
                 st.warning(f"大模型调用存在异常：{llm.last_error}"
                            f"（未完成的语义判定/复核已保留为人工确认或规则结论，不影响其余结论）")
 
     rb = st.session_state.get("results_by_channel")
     results = (rb.get(channel) if isinstance(rb, dict) else None) or []
-    if not results:
+    fails = ((st.session_state.get("failures_by_channel") or {}).get(channel) or [])
+    if fails:
+        st.error(f"本次有 {len(fails)} 个文件未完成（已跳过，不影响其余文件；可修正后单独重新上传）：")
+        st.dataframe(
+            pd.DataFrame(fails).rename(columns={"file": "文件", "stage": "阶段", "error": "错误原因"}),
+            use_container_width=True, hide_index=True,
+        )
+    if not results and not fails:
         st.info("上传文件后点击「开始审查」。也可先点「用内置样例试跑」看效果。")
 
     for r in results:
@@ -880,6 +906,8 @@ with tab_run:
             ai_parts.append(f'AI 预审人工项：建议 {ai_st["advised"]} 条（已采纳 {ai_st.get("advice_adopted", 0)} 条）')
         if ai_st.get("skipped"):
             ai_parts.append(f'AI 判不适用 {ai_st["skipped"]} 条')
+        if r.get("batch_used"):
+            ai_parts.append(f'长文档上下文预算：已启用（正文 {r.get("doc_chars", 0)} 字）')
         ai_txt = (" ｜ " + "；".join(ai_parts)) if ai_parts else ""
         st.markdown(
             f'<div class="small-note">{form_txt}'
@@ -888,6 +916,12 @@ with tab_run:
             f'{route_txt}{ai_txt}</div>',
             unsafe_allow_html=True,
         )
+        _pf = r.get("packs_filtered") or []
+        if _pf:
+            st.caption(
+                "按文件内容过滤要点包（已从本次审查剔除，不参与结论）："
+                + "；".join(f"{d.get('label', d.get('file'))}（{d.get('file')}）——{d.get('reason')}" for d in _pf)
+            )
         for note in rt.get("notes") or []:
             st.caption("识别说明：" + note)
         skip_items = rt.get("skip_items") or []
@@ -912,32 +946,43 @@ with tab_run:
         m[4].metric("需人工确认", s.get("需人工确认", 0))
         m[5].metric("通过", s.get("通过", 0))
 
-        d1, d2, d3 = st.columns([1, 1, 1])
-        stem = os.path.splitext(r["name"])[0]
-        d1.download_button("下载预审意见书（Markdown）", r["md"].encode("utf-8"),
-                           file_name=f"预审意见书_{stem}.md",
+        names = r.get("names") or report_mod.export_names(r["name"])
+        docx_bytes = r.get("docx") or report_mod.to_docx(
+            r["doc"], r["findings"], r["summary"], r.get("meta") or {})
+        d1, d2, d3, d4 = st.columns([1.15, 1, 1, 1.1])
+        d1.download_button("① 意见书（DOCX）", docx_bytes,
+                           file_name=names["opinion_docx"], mime=report_mod.DOCX_MIME,
+                           type="primary", use_container_width=True, key=f"docx_{r['name']}")
+        d2.download_button("② 意见书（Markdown）", r["md"].encode("utf-8"),
+                           file_name=names["opinion_md"],
                            mime="text/markdown", use_container_width=True, key=f"md_{r['name']}")
-        d2.download_button("下载审查台账（CSV）", r["csv"],
-                           file_name=f"审查台账_{stem}.csv",
+        d3.download_button("③ 审查台账（CSV）", r["csv"],
+                           file_name=names["ledger_csv"],
                            mime="text/csv", use_container_width=True, key=f"csv_{r['name']}")
         an = r.get("annot") or {}
         if is_docx_doc:
             if an.get("data"):
-                d3.download_button("下载批注版 DOCX", an["data"],
-                                   file_name=f"{stem}_批注版.docx",
-                                   mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                   type="primary", use_container_width=True, key=f"annot_{r['name']}")
+                d4.download_button("④ 批注版 DOCX", an["data"],
+                                   file_name=names["annotated_docx"],
+                                   mime=report_mod.DOCX_MIME,
+                                   use_container_width=True, key=f"annot_{r['name']}")
             else:
-                d3.button("批注版 DOCX 未生成", disabled=True, use_container_width=True,
+                d4.button("④ 批注版 DOCX 未生成", disabled=True, use_container_width=True,
                           key=f"annot0_{r['name']}")
-            st.caption("Word 通道：导出预审意见书（Markdown）、审查台账（CSV）与批注版 DOCX（标准 Word 批注，"
-                       "固定四行并锚到命中句子；表格内段落同样可锚；原件不动）。")
+            st.caption("Word 通道 · 四导出：意见书 DOCX（元信息 + 结论统计 + 风险清单表 + 说明与免责 + 附录）、"
+                       "意见书 Markdown、审查台账 CSV、批注版 DOCX（标准 Word 批注，固定四行并锚到命中句子；"
+                       "表格内段落同样可锚；原件不动）。文件名规范：`<原名>_意见书.docx / _意见书.md / _台账.csv / _批注版.docx`。")
         elif an.get("data"):
-            d3.download_button("下载批注版 PDF", an["data"],
-                               file_name=f"{stem}_批注版.pdf", mime="application/pdf",
-                               type="primary", use_container_width=True, key=f"annot_{r['name']}")
+            d4.download_button("④ 批注版 PDF", an["data"],
+                               file_name=names["annotated_pdf"], mime="application/pdf",
+                               use_container_width=True, key=f"annot_{r['name']}")
+            st.caption("PDF / 图片通道 · 四导出：意见书 DOCX、意见书 Markdown、审查台账 CSV、批注版 PDF"
+                       "（框选命中条款 + 页边便签 + 摘要页；原件不动）。"
+                       "文件名规范：`<原名>_意见书.docx / _意见书.md / _台账.csv / _批注版.pdf`。")
         else:
-            d3.button("批注版未生成", disabled=True, use_container_width=True, key=f"annot0_{r['name']}")
+            d4.button("④ 批注版未生成", disabled=True, use_container_width=True, key=f"annot0_{r['name']}")
+            st.caption("PDF / 图片通道 · 四导出：意见书 DOCX、意见书 Markdown、审查台账 CSV；批注版未生成。"
+                       "文件名规范：`<原名>_意见书.docx / _意见书.md / _台账.csv / _批注版.pdf`。")
 
         if an.get("error"):
             st.warning(f"批注版生成失败（审查结论不受影响）：{an['error']}")
@@ -1203,8 +1248,10 @@ with tab_about:
 
 | 通道 | 支持格式 | 解析与锚点 | 导出 |
 | --- | --- | --- | --- |
-| PDF / 图片通道 | `.pdf`、`.png/.jpg/.bmp/.tif/...` | 文本层（页码 + 坐标框）或本地 OCR；批注版 PDF 在**副本**上框选命中条款并加页边便签、文首置顶摘要页，原件不动 | 预审意见书 Markdown、审查台账 CSV、**批注版 PDF** |
-| Word 文档通道（DOCX） | `.docx` | `core/loader_docx.py`：正文段落、表格单元格（块地址 `tbl:表序:行:列`）、`numbering.xml` 自动编号还原（如“第四条”“1、”）；锚点 = 段落号 `para_idx` + 字符区间 `[char_start, char_end)`，表格内段落同样可锚 | 预审意见书 Markdown、审查台账 CSV、**批注版 DOCX**（`core/annotate_docx.py`：标准 Word 批注，固定四行 `【等级·编号】/结论/依据/建议`，锚到命中句子；原件不动） |
+| PDF / 图片通道 | `.pdf`、`.png/.jpg/.bmp/.tif/...` | 文本层（页码 + 坐标框）或本地 OCR；批注版 PDF 在**副本**上框选命中条款并加页边便签、文首置顶摘要页，原件不动 | 四导出：预审意见书 DOCX、预审意见书 Markdown、审查台账 CSV、**批注版 PDF** |
+| Word 文档通道（DOCX） | `.docx` | `core/loader_docx.py`：正文段落、表格单元格（块地址 `tbl:表序:行:列`）、`numbering.xml` 自动编号还原（如“第四条”“1、”）；锚点 = 段落号 `para_idx` + 字符区间 `[char_start, char_end)`，表格内段落同样可锚 | 四导出：预审意见书 DOCX、预审意见书 Markdown、审查台账 CSV、**批注版 DOCX**（`core/annotate_docx.py`：标准 Word 批注，固定四行 `【等级·编号】/结论/依据/建议`，锚到命中句子；原件不动） |
+
+**四导出与文件名规范（T5）**：每次审查输出四件，主名统一取原件文件名（去扩展名、清理文件系统非法字符）：`<原名>_意见书.docx`、`<原名>_意见书.md`、`<原名>_台账.csv`、`<原名>_批注版.docx`（PDF 通道为 `_批注版.pdf`）。意见书 DOCX（`core/report.py::to_docx`）结构：标题 → 元信息表（合同文件/文件类型/页数/合同类型与识别方式/要点包及版本/审查时间/审查方式/AI 参与情况）→ 结论概览（统计表 + 风险等级分布）→ 风险清单表（等级/要点/条款号/原文摘录/结论与理由/依据/修改建议）→ 需人工确认项 → 通过项 → 不适用项 → 说明与免责 → 附录（要点覆盖率、证据锚定、未锚定项清单）。界面结果卡提供四个导出按钮（①意见书 DOCX ②意见书 Markdown ③审查台账 CSV ④批注版 DOCX/PDF）；CLI 不加参数即落盘意见书 DOCX + 意见书 Markdown + 台账 CSV（`--annotate` 再加批注版）。批量审查时单个文件解析/审查失败会跳过并在结果区列出「未完成文件」错误行（文件名 / 阶段 / 错误原因），不影响其余文件出结果与导出。AI 预审建议被采纳/驳回后，四件导出与批注版同步刷新。
 
 **面向平台插件的分层**：`core/pipeline.py` 是统一入口（`classify_loaded / classify_file / run_audit_file / annotate_pdf_file / annotate_docx_file`），不依赖 Streamlit、不持有界面状态；`app.py` 只是两条通道的薄界面。后期嵌入对方平台时，宿主后端或插件直接调用 `core.pipeline` 即可，两条通道的解析、锚点与导出互不耦合；AI 增强同样通过参数开关（`ai_select` / `ai_review` / `ai_recheck_pass` / `ai_advice` / `skip_checkpoints`），不绑界面。模型传输层 `core/llm_router.py` 支持多 provider / fallback / 重试 / json_mode 自动降级 / 缓存 / 并发 / 180s 预算 / `LLM_MOCK=1`（`config.example.yaml` 有完整结构，`tools/llm_smoke.py` 三步冒烟）。
 
@@ -1217,6 +1264,13 @@ with tab_about:
 3. 类型：名称区优先（最右中心词为主类型，可带附加类型），正文词频只做排序、冲突检测与兜底；借款合同含独立担保专章才追加担保包。
 4. 不硬猜：低置信 / 非合同 / 混合 / 未知 → 不预选业务包，必须人工点选并确认后才能开始审查。
 5. 意见书与台账记录合同类型、置信度、识别方式（规则 / 规则+AI / 人工改选）。
+
+**按文件内容筛选要点包（`core.classify.content_pack_filter`）**
+
+1. 不论要点包来自自动推荐、AI 调整、手动改选、CLI `--packs` 还是平台插件（`run_audit_file(content_filter=True)`，默认开启），审查前都会用同一套内容判定（门控 → 判域 → 名称命中 / 正文词频）逐个复核所选要点包；
+2. 通用包只保留与文件所属领域一致的包（银行合同剔除保险通用包 `common`，保险合同剔除 `bank_general`；混合领域两者都保留）；业务包只保留分类器按内容选中的包与正文候选，错域业务包、同域但名称未命中且正文词频不在候选内的业务包会被剔除，原因写明领域特征与正文词频分；
+3. 剔除结果不静默：结果卡、意见书 Markdown / DOCX 元信息表（“按内容过滤要点包”）、CLI 输出都会列明包名、文件名与原因；`meta.packs` 重写为实际参与的包；若所选包**全部**与内容不符，该文件报错跳过（不产出空报告）；正文无具体类型线索（T-08）时只校验领域，同域业务包尊重人工选择；非合同 / 文本不足 / 领域未知不做筛选；
+4. 需要兼容旧行为时关闭：管线 `run_audit_file(..., content_filter=False)`、CLI `--no-content-filter`。
 
 **AI 增强（侧栏「大模型（可选）」里的四个开关，默认开；关闭后退回纯规则）**
 - **AI 参与选包与适用性判断**（仅「自动识别」模式生效）：把名称区、正文摘录与全部要点包目录（业务包定义 + 要点标题）交给模型，在规则结果基础上核定适用业务包（可纠正错选、多选、漏选，如车险只选 `auto` 不再带财产包；借记卡章程/开户协议只带 `bank_general`），并可列出**因产品形态/险种不适用而跳过的个别要点**。输出必须通过校验：包 id 必须在目录内、跳过要点必须属于最终选中包、`evidence` 必须逐字来自名称区/正文摘录；任一失败或模型不可用 → 自动退回规则结果。AI 结论与规则不一致时置信度降为「中」并**必须人工确认**后才开始审查。跳过清单在识别区与结果卡单列，可逐条取消；红线/高等级要点须单独勾选确认才跳过，选包结果按「文件哈希 + 模型 + 提示词版本」缓存。
@@ -1247,7 +1301,9 @@ with tab_about:
 7. 批注版默认只框「不合规 + 疑似缺失」；“需人工确认”在摘要清单列出，侧栏可勾选一并批注。批注入口拒绝二次批注（`_批注版`/已有注释/含摘要页），解析时也会剥离置顶摘要页。
 8. 判例合同评估（2026-12-19）：42 条已核实误报在规则侧全部修复（离线生效）；剩余 33 条灰项需人工定性，规则要点包仍为征询稿，正式对外前须经法务评审。
 9. OCR 防卡死（2026-12-19）：OCR 会话限 4 线程并关闭线程自旋；渲染受单边 3600px / 总 12MP 上限约束（超限自动降采样并在解析说明中注明；图片按原始像素 1:1 OCR，不再被 200/220 DPI 放大）。单页识别超过 60s 或引擎初始化超过 45s 即判定挂起，跳过后续页面的 OCR 并退回文本层，结果页解析说明会写明超时页码；扫描件逐页显示 OCR 进度；类型识别与审查复用同一份已解析文档，不再二次 OCR。健康自检：`python tools/ocr_selftest.py`；可用 `IA_OCR_TIMEOUT` / `IA_OCR_INIT_TIMEOUT` / `IA_OCR_THREADS` / `IA_OCR_MAX_SIDE` / `IA_OCR_MAX_PIXELS` 调整。
-10. 第四步 T4'/T2（2026-12-20）：`core/llm_router.py` 支持 OpenAI 兼容多 provider（active/fallback/tasks/compat/headers/verify）、env 优先与旧配置兼容、429/5xx/超时退避重试、401/403/404 停用转 fallback、response_format 400 自动降级、非法 JSON/截断各重试 1 次、schema+引文回验通过才写缓存、provider 并发与 180s 预算、`LLM_MOCK=1`；`tools/mock_openai_server.py`（127.0.0.1，`/__stats` `/__config` `/__reset`）与 `tools/llm_smoke.py` 配套。批注版 DOCX（`core/annotate_docx.py`）已接入管线、界面与 CLI：固定四行 Word 批注、run 边界差分、表内段落/自动编号偏移换算、未锚定项单独计数、防二次批注、`extract_comment_ranges()` 回读校验；默认只批注不合规+疑似缺失，侧栏可勾选需人工确认/通过项。
+10. 第四步 T4'/T2/T3（2026-12-20）：`core/llm_router.py` 支持 OpenAI 兼容多 provider（active/fallback/tasks/compat/headers/verify）、env 优先与旧配置兼容、429/5xx/超时退避重试、401/403/404 停用转 fallback、response_format 400 自动降级、非法 JSON/截断各重试 1 次、schema+引文回验通过才写缓存、provider 并发与 180s 预算、`LLM_MOCK=1`；`tools/mock_openai_server.py`（127.0.0.1，`/__stats` `/__config` `/__reset`）与 `tools/llm_smoke.py` 配套。批注版 DOCX（`core/annotate_docx.py`）已接入管线、界面与 CLI：固定四行 Word 批注、run 边界差分、表内段落/自动编号偏移换算、未锚定项单独计数、防二次批注、`extract_comment_ranges()` 回读校验；默认只批注不合规+疑似缺失，侧栏可勾选需人工确认/通过项。长文档上下文预算（T3，`core/batch.py`）：正文 ≥25,000 字才启用，按 `max_ctx×0.8` 收紧每次 prompt（1 字符按 1 token 保守估算）；Top-K=8 + 前后各 1 条邻居条款；超长单条按关键词首/中/末开窗且锚点仍回填完整原文；S4-01/S4-02/S4-06 低于阈值走旧路径；可用 `batch.enabled=false` 或 CLI `--no-batch` 关闭。
+11. 第四步 T5 四导出（2026-12-20）：`core/report.py::to_docx` 生成意见书 DOCX（元信息表 + 结论统计 + 风险清单 7 列表 + 需人工确认/通过/不适用 + 说明与免责 + 附录要点覆盖率与未锚定项），`export_names()` 统一四件套文件名；`core.pipeline.run_audit_file` 返回值新增 `docx`（字节流）与 `names`；界面四个导出按钮与 CLI 输出同步改用统一文件名（`<原名>_意见书.docx / _意见书.md / _台账.csv / _批注版.docx|pdf`）；批量审查单文件失败在结果区显示错误行、不中断其余文件。
+12. 按文件内容筛选要点包（2026-12-20）：`core.classify.content_pack_filter` 在审查前按文件内容逐个复核所选要点包——错域包（如银行借款合同带保险通用包 `common`）与同域但内容未体现的类型包（名称未命中且正文词频不在识别候选内）剔除并写明原因；管线 `run_audit_file(content_filter=True)`、`classify_loaded`（含 AI 选包结果）、CLI、界面手动/自动模式统一生效；`meta.packs` 按实际保留包重写，意见书 MD/DOCX 增“按内容过滤要点包”行，结果卡提示剔除原因；全部所选包均不符时报错跳过；正文无类型线索（T-08）仅校验领域；可 `content_filter=False` / `--no-content-filter` 关闭。
 
 **合规声明**：本工具输出为机器预审意见，供审查人员参考，不构成法律意见，不能替代人工审查结论。
 """
@@ -1270,11 +1326,12 @@ with tab_about:
 │  ├─ annotate_docx.py     # 批注版 DOCX（T2）：run 拆分 + Word 标准批注；固定四行；表内段落可锚；防二次批注；范围回读
 │  ├─ llm_router.py        # OpenAI 兼容多 provider 适配层（重试/fallback/json_mode 降级/缓存/并发/预算/LLM_MOCK=1）
 │  ├─ llm.py               # 语义判定 / 话术比对 / 选包复核 / 规则结论复核 / 通过项反查 / 人工项预审（OpenAI 格式端点，可关）
-│  └─ report.py            # 意见书与台账导出（PDF/DOCX 通用，含合同类型 meta）
+│  ├─ llm_router.py        # OpenAI 兼容多 provider 适配层（重试/fallback/json_mode 降级/缓存/预算/LLM_MOCK）
+│  └─ report.py            # 四导出：意见书 DOCX / 意见书 MD / 台账 CSV（PDF/DOCX 通用）+ 导出文件名规范 export_names
 ├─ data/
-│  ├─ regulations.yaml     # 法规依据库（131 条：保险 65 + 银行 66）
+│  ├─ regulations.yaml     # 法规依据库（132 条：保险 66 + 银行 66，全部核验）
 │  ├─ contract_types.yaml  # 类型识别词表/阈值/域映射（法务可改）
-│  ├─ checkpoints/*.yaml   # 审查要点包（12 包共 200 条：保险 8 包 110 + 银行 4 包 90）
+│  ├─ checkpoints/*.yaml   # 审查要点包（12 包共 207 条：保险 8 包 116 + 银行 4 包 91）
 │  └─ samples/             # 内置 PDF 样例；step4/docx/ 为 6 份合成 DOCX（含 manifest 真值）
 └─ docs/法规依据索引.md      # 可交付的法规出处清单""",
         language="text",

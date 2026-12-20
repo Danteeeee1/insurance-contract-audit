@@ -20,11 +20,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core import annotate as annotate_mod
 from core import report as report_mod
+from core.classify import content_pack_filter
 from core.clause import parse_clauses
 from core.engine import run_audit, summarize
 from core.llm import LLMClient
 from core.loader import load_document
-from core.pipeline import classify_file
+from core.pipeline import classify_loaded
 from core.registry import list_packs, load_checkpoints, load_regulations
 
 
@@ -38,6 +39,8 @@ def main():
     ap.add_argument("--dpi", type=int, default=220)
     ap.add_argument("--force-ocr", action="store_true")
     ap.add_argument("--no-llm", action="store_true", help="纯离线规则模式")
+    ap.add_argument("--no-batch", action="store_true",
+                    help="关闭长文档上下文预算（T3；默认按 config.yaml 的 batch 段，≥25,000 字才启用）")
     ap.add_argument("--ai-select", action="store_true",
                     help="AI 参与选包与适用性判断（与 --auto 同用；需启用模型；校验失败自动退回规则结果）")
     ap.add_argument("--ai-review", action="store_true",
@@ -59,28 +62,38 @@ def main():
                     help="批注时同时框出“需人工确认”项（默认只框不合规+疑似缺失，需人工确认仍在摘要清单）")
     ap.add_argument("--annotate-all", action="store_true",
                     help="连“通过”项也批注")
+    ap.add_argument("--no-content-filter", action="store_true",
+                    help="关闭按文件内容筛选要点包（默认开启：剔除与文件内容明显不符的要点包，如银行合同带保险通用包）")
     args = ap.parse_args()
 
     regs = load_regulations()
     packs = list_packs()
 
-    llm = None
-    if not args.no_llm:
-        cfg_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.yaml")
-        llm_cfg = {}
-        if os.path.exists(cfg_path):
+    cfg_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.yaml")
+    all_cfg = {}
+    if os.path.exists(cfg_path):
+        try:
             import yaml
             with open(cfg_path, "r", encoding="utf-8") as f:
-                llm_cfg = (yaml.safe_load(f) or {}).get("llm") or {}
+                all_cfg = yaml.safe_load(f) or {}
+        except Exception:
+            all_cfg = {}
+    batch_cfg = all_cfg.get("batch")
+    if args.no_batch:
+        batch_cfg = {"enabled": False}
+    llm = None
+    if not args.no_llm:
+        llm_cfg = all_cfg.get("llm") or {}
         # 支持多 provider / env 优先（LLM_API_KEY 等）/ LLM_MOCK=1 / 旧单段 llm 配置
         llm = LLMClient.from_config(llm_cfg)
         if not llm.enabled:
             llm = None
 
+    doc = load_document(args.file, dpi=args.dpi, force_ocr=args.force_ocr)
     skip_map = {}
+    res = None
     if args.auto:
-        res = classify_file(args.file, dpi=args.dpi, force_ocr=args.force_ocr,
-                            llm=llm, ai_select=args.ai_select)
+        res = classify_loaded(doc, llm=llm, ai_select=args.ai_select)
         ai_info = (res.evidence or {}).get("ai") or {}
         if ai_info.get("ok"):
             print(f"[AI选包] {'调整' if ai_info.get('changed') else '与规则一致'}："
@@ -105,6 +118,21 @@ def main():
         if args.ai_select:
             print("[AI选包] 仅在 --auto 自动识别模式下生效，本次已忽略。")
 
+    # 按文件内容筛选要点包：剔除与文件内容明显不符的包（错域 / 类型无内容支持）
+    if args.no_content_filter:
+        kept_names, dropped, cinfo = list(names), [], {"applied": False}
+        print("[内容筛选] 已按 --no-content-filter 关闭")
+    else:
+        kept_names, dropped, cinfo = content_pack_filter(doc, names)
+    if dropped:
+        print("[内容筛选] 已剔除与文件内容不符的要点包：")
+        for d in dropped:
+            print(f"  - {d['label']}（{d['file']}）——{d['reason']}")
+    if not kept_names:
+        print("[错误] 所选要点包均与文件内容不符，无法开始审查；请改用 --auto 自动识别或按提示改选要点包。")
+        return 2
+    names = kept_names
+
     cps = load_checkpoints([p["path"] for p in packs if p["file"] in names], regs)
     if skip_map:
         levels = {c["id"]: c.get("level") for c in cps}
@@ -116,7 +144,6 @@ def main():
             else:
                 kept[cid] = why
         skip_map = kept
-    doc = load_document(args.file, dpi=args.dpi, force_ocr=args.force_ocr)
     clauses = parse_clauses(doc)
     if doc.kind == "docx":
         print(f"[解析] {doc.filename} 类型=docx 段落={doc.para_count}（表格内 {doc.table_cells}） 条款={len(clauses)}")
@@ -127,7 +154,7 @@ def main():
                          ai_review=bool(args.ai_review and llm and llm.enabled),
                          ai_recheck_pass=bool(args.ai_recheck_pass and llm and llm.enabled),
                          ai_advice=bool(args.ai_advice and llm and llm.enabled),
-                         skip_map=skip_map)
+                         skip_map=skip_map, batch=batch_cfg)
     n_rev = sum(1 for f in findings if getattr(f, "ai_reviewed", False))
     n_ovt = sum(1 for f in findings if getattr(f, "ai_overturned", False))
     n_up = sum(1 for f in findings if getattr(f, "ai_upgraded", False))
@@ -148,10 +175,18 @@ def main():
             print(f"  [{f.level}][{f.status}] {f.cid} {f.title}｜{ev}")
 
     os.makedirs(args.out, exist_ok=True)
-    stem = os.path.splitext(doc.filename)[0]
+    export = report_mod.export_names(doc.filename)
     ver = "、".join(next(p["version"] for p in packs if p["file"] == n) for n in names)
-    meta = {"packs": "、".join(names), "version": ver,
+    _labels = {p["file"]: p.get("label") or p["file"] for p in packs}
+    meta = {"packs": "、".join(_labels.get(n, n) for n in names), "version": ver,
             "use_llm": "是" if (llm and llm.enabled) else "否"}
+    if dropped:
+        meta["packs_dropped"] = "；".join(f"{d['label']}（{d['file']}）——{d['reason']}" for d in dropped)
+    if res is not None:
+        meta["contract_type"] = " + ".join(res.business_packs or []) or res.primary or res.domain
+        meta["confidence"] = res.confidence
+        meta["route_source"] = {"rule": "自动识别（规则）", "rule+llm": "自动识别（规则+模型复核）",
+                                "rule+ai": "自动识别（规则+AI）"}.get(res.source, res.source)
     if n_rev:
         meta["ai_review"] = f"复核 {n_rev} 条，改判 {n_ovt} 条（误报降级）"
     if n_up:
@@ -173,7 +208,7 @@ def main():
             sts = (ST_FAIL, ST_MISSING)
         adir = args.annotate_dir or args.out
         os.makedirs(adir, exist_ok=True)
-        annot_path = os.path.join(adir, f"{stem}_批注版.docx")
+        annot_path = os.path.join(adir, export["annotated_docx"])
         _data, stat = annotate_docx(args.file, findings, out_path=annot_path, statuses=sts)
         meta["annotated"] = "是"
         print(f"[批注] 批注版 DOCX：{stat['n_comment']} 条批注（可锚定命中 "
@@ -190,7 +225,7 @@ def main():
         os.makedirs(adir, exist_ok=True)
         stat = annotate_mod.annotate_pdf(
             args.file, findings,
-            out_path=os.path.join(adir, f"{stem}_批注版.pdf"),
+            out_path=os.path.join(adir, export["annotated_pdf"]),
             statuses=sts, summary=s, meta=meta,
             add_summary=not args.no_annot_summary)
         annot_path = str(stat["out_path"])
@@ -203,13 +238,16 @@ def main():
               f"疑似缺失锚定 {stat['anchored_missing']}/{stat['total_missing']} → {annot_path}")
 
     md = report_mod.to_markdown(doc, findings, s, meta)
-    mp = os.path.join(args.out, f"预审意见书_{stem}.md")
-    cp = os.path.join(args.out, f"审查台账_{stem}.csv")
+    mp = os.path.join(args.out, export["opinion_md"])
+    cp = os.path.join(args.out, export["ledger_csv"])
+    dp = os.path.join(args.out, export["opinion_docx"])
     with open(mp, "w", encoding="utf-8") as f:
         f.write(md)
     with open(cp, "wb") as f:
         f.write(report_mod.to_csv_bytes(findings))
-    print(f"[输出] {mp}\n[输出] {cp}")
+    with open(dp, "wb") as f:
+        f.write(report_mod.to_docx(doc, findings, s, meta))
+    print(f"[输出] {dp}\n[输出] {mp}\n[输出] {cp}")
     if annot_path:
         print(f"[输出] {annot_path}")
     return 0 if s["红线不合规"] == 0 else 1

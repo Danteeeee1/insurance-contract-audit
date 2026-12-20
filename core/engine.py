@@ -20,6 +20,7 @@ try:
 except Exception:  # pragma: no cover
     import fitz  # type: ignore
 
+from . import batch as batch_mod
 from .anchor import is_anchored
 from .clause import Clause
 from .llm import LLMClient
@@ -339,11 +340,21 @@ def _checkpoint_applicability(cp: dict, ctx: "Context") -> Tuple[bool, str]:
 
 class Context:
     def __init__(self, doc: Document, clauses: List[Clause], llm: Optional[LLMClient], use_llm: bool,
-                 skip_map: Optional[Dict[str, str]] = None):
+                 skip_map: Optional[Dict[str, str]] = None, batch_cfg: Optional[object] = None):
         self.doc = doc
         self.clauses = clauses
         self.llm = llm
         self.use_llm = use_llm
+        # T3 长文档上下文预算：文档正文 ≥ char_threshold（默认 25,000 字）才启用；
+        # 低于阈值 use_batch=False，完全走旧检索路径（S4-01/S4-02/S4-06 均不触发）。
+        self.batch_cfg = batch_mod.BatchConfig.from_any(batch_cfg, llm=llm)
+        self.doc_chars = batch_mod.doc_text_chars(doc)
+        self.use_batch = bool(self.batch_cfg.enabled
+                              and self.doc_chars >= int(self.batch_cfg.char_threshold))
+        self.clause_index = batch_mod.ClauseIndex(clauses) if self.use_batch else None
+        self.prompt_budget = self.batch_cfg.prompt_budget_chars(llm) if self.use_batch else 0
+        self.batch_retrievals = 0
+        self.batch_truncated = 0
         inferred = _infer_doc_types(doc)
         self.doc_domain: str = inferred[0] if inferred else ""
         self.doc_tags: Optional[set] = inferred[1] if inferred else None
@@ -369,6 +380,36 @@ class Context:
                 pieces.append(piece)
                 pos += len(piece)
             self._loose_clauses.append((c, "".join(pieces), spans))
+
+    # ------------------------------------------------------------ T3 上下文预算
+    def single_context_chars(self, wanted: int = 12000, overhead: int = 0) -> int:
+        """单次 LLM 调用可用的上下文字符数：旧路径原样返回 wanted；长文档按 prompt 预算收紧。"""
+        wanted = max(120, int(wanted or 0))
+        if not self.use_batch:
+            return wanted
+        avail = int(self.prompt_budget) - max(0, int(overhead or 0))
+        cap = min(wanted, int(self.batch_cfg.max_chars or wanted))
+        return max(240, min(cap, avail))
+
+    def review_chunk_size(self, system_chars: int = 0, max_n: int = 5,
+                          block_overhead: int = 1500, min_context: int = 420) -> int:
+        """长文档模式下按 prompt 预算决定每批复核条数（旧路径固定 max_n=5）。"""
+        max_n = max(1, int(max_n))
+        if not self.use_batch:
+            return max_n
+        avail = int(self.prompt_budget) - max(0, int(system_chars)) - 300
+        per = max(1, int(block_overhead) + int(min_context))
+        return max(1, min(max_n, avail // per))
+
+    def review_block_chars(self, n_blocks: int, system_chars: int = 0,
+                           block_overhead: int = 1500) -> int:
+        """长文档模式下每个复核块可用的条款上下文字符数（旧路径固定 2600）。"""
+        n = max(1, int(n_blocks))
+        if not self.use_batch:
+            return 2600
+        avail = (int(self.prompt_budget) - max(0, int(system_chars)) - 300
+                 - n * max(0, int(block_overhead)))
+        return max(260, min(2600, avail // n))
 
     # ------------------------------------------------------------ 精确/否定匹配
     def locate(self, fragment: str) -> Tuple[Optional[int], Optional[Clause]]:
@@ -730,7 +771,18 @@ def _clause_excerpt(text: str, kws: List[str], budget: int) -> str:
 
 
 def _retrieve_clauses(ctx: Context, keywords: List[str], max_clauses: int = 25,
-                      max_chars: int = 12000) -> Tuple[str, List[Clause]]:
+                      max_chars: int = 12000, *, prompt_overhead: int = 0) -> Tuple[str, List[Clause]]:
+    # T3：长文档走条款索引 + Top-K 路由 + prompt 预算裁剪；低于阈值保持原逻辑逐字不变
+    if getattr(ctx, "use_batch", False) and getattr(ctx, "clause_index", None) is not None:
+        eff = ctx.single_context_chars(max_chars, prompt_overhead)
+        context, picked, st = batch_mod.build_context(
+            ctx.clauses, keywords, index=ctx.clause_index, cfg=ctx.batch_cfg,
+            max_clauses=max_clauses, max_chars=eff,
+        )
+        ctx.batch_retrievals += 1
+        if st.get("truncated"):
+            ctx.batch_truncated += 1
+        return context, picked
     norm_kws = []
     for k in (keywords or []):
         nk = norm(k)
@@ -1278,7 +1330,8 @@ def _eval_llm(cp, params, ctx: Context, f: Finding):
         f.confidence = 0.0
         return
     kws = params.get("retrieve") or _auto_keywords(cp)
-    context, _ = _retrieve_clauses(ctx, kws, int(params.get("max_clauses", 25)))
+    context, _ = _retrieve_clauses(ctx, kws, int(params.get("max_clauses", 25)), 12000,
+                                   prompt_overhead=2600)
     if not context:
         f.status = ST_REVIEW
         f.detail = "未检索到相关条款，请人工确认。"
@@ -1324,7 +1377,7 @@ def _llm_post(ctx: Context, kind: str, cp: dict, f: Finding) -> None:
     """规则缺失项的模型复核 + 无锚点项的相关条款定位（在并发线程中执行）。"""
     params = cp.get("params") or {}
     kws = params.get("retrieve") or _anchor_keywords(cp)
-    context, _ = _retrieve_clauses(ctx, kws, 16, 9000)
+    context, _ = _retrieve_clauses(ctx, kws, 16, 9000, prompt_overhead=2400)
     if not context:
         return
     if kind == "recheck":
@@ -1450,7 +1503,7 @@ def _merge_review_evidence(old: List[dict], ev: dict) -> List[dict]:
     return [ev] + rest[:2]
 
 
-def _review_block(idx: int, cp: dict, f: Finding, ctx: Context) -> str:
+def _review_block(idx: int, cp: dict, f: Finding, ctx: Context, context_chars: int = 2600) -> str:
     params = cp.get("params") or {}
     facts = []
     if f.method == "numeric":
@@ -1466,7 +1519,7 @@ def _review_block(idx: int, cp: dict, f: Finding, ctx: Context) -> str:
         facts.append("互斥组合 A：" + "、".join(str(x) for x in (params.get("a") or []))
                      + "；B：" + "、".join(str(x) for x in (params.get("b") or [])))
     kws = params.get("retrieve") or _anchor_keywords(cp)
-    context, _ = _retrieve_clauses(ctx, kws, 10, 2600)
+    context, _ = _retrieve_clauses(ctx, kws, 10, int(context_chars))
     ev_txt = "；".join(str(e.get("text") or "")[:160] for e in (f.evidence or [])[:3] if e.get("text"))
     lines = [f"### [{idx}] {f.cid}｜{f.title}（{f.level}｜{f.method}）",
              f"标准要求：{re.sub(chr(10), ' ', cp.get('requirement') or '')[:280]}"]
@@ -1561,10 +1614,13 @@ def _ai_review_rule_findings(ctx: Context, cp_by_id: Dict[str, dict], findings: 
              if f.method in _RULE_METHODS and f.status in (ST_FAIL, ST_MISSING) and not f.llm_assisted]
     if not cands:
         return
-    chunks = [cands[i:i + 5] for i in range(0, len(cands), 5)]
+    _sys_n = len(_AI_REVIEW_SYSTEM)
+    _cn = ctx.review_chunk_size(_sys_n) if getattr(ctx, "use_batch", False) else 5
+    chunks = [cands[i:i + _cn] for i in range(0, len(cands), _cn)]
 
     def work(chunk: List[Finding]) -> None:
-        blocks = [_review_block(j + 1, cp_by_id.get(f.cid) or {}, f, ctx) for j, f in enumerate(chunk)]
+        _per = ctx.review_block_chars(len(chunk), _sys_n) if getattr(ctx, "use_batch", False) else 2600
+        blocks = [_review_block(j + 1, cp_by_id.get(f.cid) or {}, f, ctx, _per) for j, f in enumerate(chunk)]
         user = "请逐条复核以下规则初审结论，输出 JSON。\n\n" + "\n\n".join(blocks)
         try:
             if hasattr(ctx.llm, "review_findings"):
@@ -1699,10 +1755,13 @@ def _ai_recheck_pass(ctx: Context, cp_by_id: Dict[str, dict], findings: List[Fin
     cands = cands[:30]
     if not cands:
         return
-    chunks = [cands[i:i + 5] for i in range(0, len(cands), 5)]
+    _sys_n = len(_AI_RECHECK_PASS_SYSTEM)
+    _cn = ctx.review_chunk_size(_sys_n) if getattr(ctx, "use_batch", False) else 5
+    chunks = [cands[i:i + _cn] for i in range(0, len(cands), _cn)]
 
     def work(chunk: List[Finding]) -> None:
-        blocks = [_review_block(j + 1, cp_by_id.get(f.cid) or {}, f, ctx) for j, f in enumerate(chunk)]
+        _per = ctx.review_block_chars(len(chunk), _sys_n) if getattr(ctx, "use_batch", False) else 2600
+        blocks = [_review_block(j + 1, cp_by_id.get(f.cid) or {}, f, ctx, _per) for j, f in enumerate(chunk)]
         user = ("请对以下规则判“通过”的要点做漏报反查，只输出有原文证据的问题项；"
                 "无问题也请逐条返回 verdict=维持。\n\n" + "\n\n".join(blocks))
         try:
@@ -1796,10 +1855,13 @@ def _ai_advice_reviews(ctx: Context, cp_by_id: Dict[str, dict], findings: List[F
     cands = cands[:20]
     if not cands:
         return
-    chunks = [cands[i:i + 5] for i in range(0, len(cands), 5)]
+    _sys_n = len(_AI_ADVICE_SYSTEM)
+    _cn = ctx.review_chunk_size(_sys_n) if getattr(ctx, "use_batch", False) else 5
+    chunks = [cands[i:i + _cn] for i in range(0, len(cands), _cn)]
 
     def work(chunk: List[Finding]) -> None:
-        blocks = [_review_block(j + 1, cp_by_id.get(f.cid) or {}, f, ctx) for j, f in enumerate(chunk)]
+        _per = ctx.review_block_chars(len(chunk), _sys_n) if getattr(ctx, "use_batch", False) else 2600
+        blocks = [_review_block(j + 1, cp_by_id.get(f.cid) or {}, f, ctx, _per) for j, f in enumerate(chunk)]
         user = ("请对以下“需人工确认”要点逐条给出预审建议（供人工采纳/驳回），"
                 "没有把握就返回 需人工确认。\n\n" + "\n\n".join(blocks))
         try:
@@ -1893,8 +1955,10 @@ def _dedupe_highlight(findings: List[Finding]) -> None:
 def run_audit(doc: Document, clauses: List[Clause], checkpoints: List[dict],
               llm: Optional[LLMClient], use_llm: bool, *,
               ai_review: bool = False, ai_recheck_pass: bool = False, ai_advice: bool = False,
-              skip_map: Optional[Dict[str, str]] = None) -> List[Finding]:
-    ctx = Context(doc, clauses, llm, use_llm, skip_map=skip_map)
+              skip_map: Optional[Dict[str, str]] = None,
+              batch: Optional[object] = None) -> List[Finding]:
+    # batch：T3 长文档上下文预算配置（dict 或 BatchConfig；None=默认配置）。仅当正文 ≥25,000 字时生效。
+    ctx = Context(doc, clauses, llm, use_llm, skip_map=skip_map, batch_cfg=batch)
     active = bool(use_llm and llm and llm.enabled)
     if active and hasattr(llm, "begin_run"):
         try:

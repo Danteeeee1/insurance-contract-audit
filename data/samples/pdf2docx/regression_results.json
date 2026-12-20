@@ -1,0 +1,3638 @@
+[
+ {
+  "rel": "bank_cases/contracts/00_案例10例涉案合同条款摘录.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\00_案例10例涉案合同条款摘录.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases/contracts/00_案例10例涉案合同条款摘录.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\00_案例10例涉案合同条款摘录.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases\\contracts\\00_案例10例涉案合同条款摘录.docx",
+   "pages": 5,
+   "paragraphs": 199,
+   "chars": 4848,
+   "bold_paragraphs": 72,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.16
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "pdf_pages": 5,
+  "pdf_lines": 199,
+  "pdf_clauses": 5,
+  "docx_paras": 199,
+  "docx_lines": 199,
+  "docx_clauses": 1,
+  "cls_pdf": [],
+  "cls_docx": [],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 2,
+   "疑似缺失": 7,
+   "需人工确认": 27,
+   "通过": 13,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 2,
+   "疑似缺失": 7,
+   "需人工确认": 27,
+   "通过": 13,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BCC-010": "不合规",
+   "BGEN-017": "不合规",
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失",
+   "BGEN-009": "疑似缺失"
+  },
+  "prob_docx": {
+   "BCC-010": "不合规",
+   "BGEN-017": "不合规",
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失",
+   "BGEN-009": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 35,
+  "anchor_tot": 35,
+  "prob_anchor_ok": 6,
+  "prob_anchor_tot": 6,
+  "elapsed": 0.12
+ },
+ {
+  "rel": "bank_cases/contracts/02_兴业银行信用卡（个人卡）领用合约（立享卡）_20260818公示版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\02_兴业银行信用卡（个人卡）领用合约（立享卡）_20260818公示版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases/contracts/02_兴业银行信用卡（个人卡）领用合约（立享卡）_20260818公示版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\02_兴业银行信用卡（个人卡）领用合约（立享卡）_20260818公示版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases\\contracts\\02_兴业银行信用卡（个人卡）领用合约（立享卡）_20260818公示版.docx",
+   "pages": 10,
+   "paragraphs": 332,
+   "chars": 13999,
+   "bold_paragraphs": 129,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.15
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "pdf_pages": 10,
+  "pdf_lines": 332,
+  "pdf_clauses": 8,
+  "docx_paras": 332,
+  "docx_lines": 332,
+  "docx_clauses": 8,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 4,
+   "需人工确认": 28,
+   "通过": 18,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 4,
+   "需人工确认": 28,
+   "通过": 18,
+   "红线不合规": 0
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失"
+  },
+  "prob_docx": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 39,
+  "anchor_tot": 39,
+  "prob_anchor_ok": 3,
+  "prob_anchor_tot": 3,
+  "elapsed": 0.6599999999999999
+ },
+ {
+  "rel": "bank_cases/contracts/02b_立享信用卡自动分期细则_20150422公示页.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\02b_立享信用卡自动分期细则_20150422公示页.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases/contracts/02b_立享信用卡自动分期细则_20150422公示页.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\02b_立享信用卡自动分期细则_20150422公示页.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases\\contracts\\02b_立享信用卡自动分期细则_20150422公示页.docx",
+   "pages": 3,
+   "paragraphs": 72,
+   "chars": 3036,
+   "bold_paragraphs": 9,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.04
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "pdf_pages": 3,
+  "pdf_lines": 72,
+  "pdf_clauses": 2,
+  "docx_paras": 72,
+  "docx_lines": 72,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 9,
+   "需人工确认": 27,
+   "通过": 13,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 9,
+   "需人工确认": 27,
+   "通过": 13,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BGEN-014": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失",
+   "BGEN-009": "疑似缺失",
+   "BGEN-010": "疑似缺失"
+  },
+  "prob_docx": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BGEN-014": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失",
+   "BGEN-009": "疑似缺失",
+   "BGEN-010": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 28,
+  "anchor_tot": 28,
+  "prob_anchor_ok": 6,
+  "prob_anchor_tot": 6,
+  "elapsed": 0.4
+ },
+ {
+  "rel": "bank_cases/contracts/02c_兴业银行调整部分信用卡分期业务收费标准公告_20190404.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\02c_兴业银行调整部分信用卡分期业务收费标准公告_20190404.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases/contracts/02c_兴业银行调整部分信用卡分期业务收费标准公告_20190404.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\02c_兴业银行调整部分信用卡分期业务收费标准公告_20190404.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases\\contracts\\02c_兴业银行调整部分信用卡分期业务收费标准公告_20190404.docx",
+   "pages": 1,
+   "paragraphs": 0,
+   "chars": 0,
+   "bold_paragraphs": 0,
+   "toc_lines_dropped": 118,
+   "ocr_pages": 0,
+   "elapsed": 0.04
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "pdf_pages": 1,
+  "pdf_lines": 118,
+  "pdf_clauses": 0,
+  "docx_paras": 0,
+  "docx_lines": 0,
+  "docx_clauses": 0,
+  "cls_pdf": [],
+  "cls_docx": [],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 8,
+   "需人工确认": 27,
+   "通过": 13,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 8,
+   "需人工确认": 27,
+   "通过": 13,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失",
+   "BGEN-009": "疑似缺失",
+   "BGEN-010": "疑似缺失"
+  },
+  "prob_docx": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失",
+   "BGEN-009": "疑似缺失",
+   "BGEN-010": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 0,
+  "anchor_tot": 0,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.0
+ },
+ {
+  "rel": "bank_cases/contracts/05_中国农业银行金穗信用卡领用合约（个人卡）_ABC2025_4035-1.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\05_中国农业银行金穗信用卡领用合约（个人卡）_ABC2025_4035-1.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases/contracts/05_中国农业银行金穗信用卡领用合约（个人卡）_ABC2025_4035-1.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\05_中国农业银行金穗信用卡领用合约（个人卡）_ABC2025_4035-1.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases\\contracts\\05_中国农业银行金穗信用卡领用合约（个人卡）_ABC2025_4035-1.docx",
+   "pages": 13,
+   "paragraphs": 378,
+   "chars": 11640,
+   "bold_paragraphs": 215,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.21
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "pdf_pages": 13,
+  "pdf_lines": 378,
+  "pdf_clauses": 5,
+  "docx_paras": 378,
+  "docx_lines": 378,
+  "docx_clauses": 5,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 5,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 5,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失"
+  },
+  "prob_docx": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 37,
+  "anchor_tot": 37,
+  "prob_anchor_ok": 2,
+  "prob_anchor_tot": 2,
+  "elapsed": 0.7
+ },
+ {
+  "rel": "bank_cases/contracts/10_中国建设银行龙卡信用卡领用协议_20221216公示版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\10_中国建设银行龙卡信用卡领用协议_20221216公示版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases/contracts/10_中国建设银行龙卡信用卡领用协议_20221216公示版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\bank_cases\\contracts\\10_中国建设银行龙卡信用卡领用协议_20221216公示版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\bank_cases\\contracts\\10_中国建设银行龙卡信用卡领用协议_20221216公示版.docx",
+   "pages": 15,
+   "paragraphs": 367,
+   "chars": 9539,
+   "bold_paragraphs": 194,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.31
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "pdf_pages": 15,
+  "pdf_lines": 367,
+  "pdf_clauses": 1,
+  "docx_paras": 367,
+  "docx_lines": 367,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 6,
+   "需人工确认": 27,
+   "通过": 17,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 6,
+   "需人工确认": 27,
+   "通过": 17,
+   "红线不合规": 0
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失"
+  },
+  "prob_docx": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 41,
+  "anchor_tot": 41,
+  "prob_anchor_ok": 4,
+  "prob_anchor_tot": 4,
+  "elapsed": 0.54
+ },
+ {
+  "rel": "penalized_cases/01_众安在线_重大疾病保险条款A款_处罚案涉条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\penalized_cases\\01_众安在线_重大疾病保险条款A款_处罚案涉条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\penalized_cases/01_众安在线_重大疾病保险条款A款_处罚案涉条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\penalized_cases\\01_众安在线_重大疾病保险条款A款_处罚案涉条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\penalized_cases\\01_众安在线_重大疾病保险条款A款_处罚案涉条款.docx",
+   "pages": 8,
+   "paragraphs": 346,
+   "chars": 6759,
+   "bold_paragraphs": 136,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.13
+  },
+  "packs": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "pdf_pages": 8,
+  "pdf_lines": 346,
+  "pdf_clauses": 31,
+  "docx_paras": 346,
+  "docx_lines": 346,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 8,
+   "需人工确认": 15,
+   "通过": 15,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 8,
+   "需人工确认": 15,
+   "通过": 15,
+   "红线不合规": 0
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "CI-001": "疑似缺失",
+   "CI-002": "疑似缺失",
+   "CI-007": "疑似缺失",
+   "CI-009": "疑似缺失",
+   "GEN-007": "疑似缺失",
+   "GEN-012": "疑似缺失",
+   "GEN-014": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "prob_docx": {
+   "CI-001": "疑似缺失",
+   "CI-002": "疑似缺失",
+   "CI-007": "疑似缺失",
+   "CI-009": "疑似缺失",
+   "GEN-007": "疑似缺失",
+   "GEN-012": "疑似缺失",
+   "GEN-014": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 28,
+  "anchor_tot": 28,
+  "prob_anchor_ok": 2,
+  "prob_anchor_tot": 2,
+  "elapsed": 0.55
+ },
+ {
+  "rel": "penalized_cases/02_平安养老_平安意外住院津贴医疗保险条款_处罚案涉条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\penalized_cases\\02_平安养老_平安意外住院津贴医疗保险条款_处罚案涉条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\penalized_cases/02_平安养老_平安意外住院津贴医疗保险条款_处罚案涉条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\penalized_cases\\02_平安养老_平安意外住院津贴医疗保险条款_处罚案涉条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\penalized_cases\\02_平安养老_平安意外住院津贴医疗保险条款_处罚案涉条款.docx",
+   "pages": 5,
+   "paragraphs": 168,
+   "chars": 4910,
+   "bold_paragraphs": 31,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.09
+  },
+  "packs": [
+   "common.yaml",
+   "medical.yaml",
+   "accident.yaml"
+  ],
+  "pdf_pages": 5,
+  "pdf_lines": 168,
+  "pdf_clauses": 20,
+  "docx_paras": 168,
+  "docx_lines": 168,
+  "docx_clauses": 20,
+  "cls_pdf": [
+   "common.yaml",
+   "medical.yaml",
+   "accident.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "medical.yaml",
+   "accident.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 53,
+   "不合规": 0,
+   "疑似缺失": 6,
+   "需人工确认": 25,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 53,
+   "不合规": 0,
+   "疑似缺失": 6,
+   "需人工确认": 25,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 53,
+  "n_same": 53,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "MED-001": "疑似缺失",
+   "ACC-005": "疑似缺失",
+   "GEN-012": "疑似缺失",
+   "MED-005": "疑似缺失",
+   "ACC-007": "疑似缺失",
+   "MED-012": "疑似缺失"
+  },
+  "prob_docx": {
+   "MED-001": "疑似缺失",
+   "ACC-005": "疑似缺失",
+   "GEN-012": "疑似缺失",
+   "MED-005": "疑似缺失",
+   "ACC-007": "疑似缺失",
+   "MED-012": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 46,
+  "anchor_tot": 46,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 1.1099999999999999
+ },
+ {
+  "rel": "penalized_cases/03_安心财险_个人住院综合医疗保险条款_处罚案涉条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\penalized_cases\\03_安心财险_个人住院综合医疗保险条款_处罚案涉条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\penalized_cases/03_安心财险_个人住院综合医疗保险条款_处罚案涉条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\penalized_cases\\03_安心财险_个人住院综合医疗保险条款_处罚案涉条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\penalized_cases\\03_安心财险_个人住院综合医疗保险条款_处罚案涉条款.docx",
+   "pages": 22,
+   "paragraphs": 1004,
+   "chars": 26975,
+   "bold_paragraphs": 294,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.37
+  },
+  "packs": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "pdf_pages": 22,
+  "pdf_lines": 1004,
+  "pdf_clauses": 29,
+  "docx_paras": 1004,
+  "docx_lines": 1004,
+  "docx_clauses": 29,
+  "cls_pdf": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 41,
+  "n_same": 41,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "GEN-014": "疑似缺失"
+  },
+  "prob_docx": {
+   "GEN-014": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 40,
+  "anchor_tot": 40,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.83
+ },
+ {
+  "rel": "public_contracts/loan_guarantee/BOC_个人一手住房贷款合同_2024年修订版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人一手住房贷款合同_2024年修订版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts/loan_guarantee/BOC_个人一手住房贷款合同_2024年修订版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人一手住房贷款合同_2024年修订版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts\\loan_guarantee\\BOC_个人一手住房贷款合同_2024年修订版.docx",
+   "pages": 20,
+   "paragraphs": 793,
+   "chars": 17292,
+   "bold_paragraphs": 418,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.41
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "pdf_pages": 20,
+  "pdf_lines": 793,
+  "pdf_clauses": 21,
+  "docx_paras": 793,
+  "docx_lines": 793,
+  "docx_clauses": 21,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "docx_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "n_status": 51,
+  "n_same": 51,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 44,
+  "anchor_tot": 44,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.8
+ },
+ {
+  "rel": "public_contracts/loan_guarantee/BOC_个人二手住房贷款合同_2024年修订版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人二手住房贷款合同_2024年修订版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts/loan_guarantee/BOC_个人二手住房贷款合同_2024年修订版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人二手住房贷款合同_2024年修订版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts\\loan_guarantee\\BOC_个人二手住房贷款合同_2024年修订版.docx",
+   "pages": 17,
+   "paragraphs": 665,
+   "chars": 13989,
+   "bold_paragraphs": 354,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.34
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "pdf_pages": 17,
+  "pdf_lines": 665,
+  "pdf_clauses": 18,
+  "docx_paras": 665,
+  "docx_lines": 665,
+  "docx_clauses": 18,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "docx_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "n_status": 51,
+  "n_same": 51,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 44,
+  "anchor_tot": 44,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.7
+ },
+ {
+  "rel": "public_contracts/loan_guarantee/BOC_个人循环贷款最高额保证合同_2025年版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人循环贷款最高额保证合同_2025年版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts/loan_guarantee/BOC_个人循环贷款最高额保证合同_2025年版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人循环贷款最高额保证合同_2025年版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts\\loan_guarantee\\BOC_个人循环贷款最高额保证合同_2025年版.docx",
+   "pages": 7,
+   "paragraphs": 251,
+   "chars": 5205,
+   "bold_paragraphs": 80,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.14
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "pdf_pages": 7,
+  "pdf_lines": 251,
+  "pdf_clauses": 15,
+  "docx_paras": 251,
+  "docx_lines": 251,
+  "docx_clauses": 15,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 37,
+  "anchor_tot": 37,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.53
+ },
+ {
+  "rel": "public_contracts/loan_guarantee/BOC_个人经营贷款线上随借随还贷款合同_2025年版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人经营贷款线上随借随还贷款合同_2025年版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts/loan_guarantee/BOC_个人经营贷款线上随借随还贷款合同_2025年版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人经营贷款线上随借随还贷款合同_2025年版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts\\loan_guarantee\\BOC_个人经营贷款线上随借随还贷款合同_2025年版.docx",
+   "pages": 12,
+   "paragraphs": 440,
+   "chars": 9688,
+   "bold_paragraphs": 207,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.19
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "pdf_pages": 12,
+  "pdf_lines": 440,
+  "pdf_clauses": 15,
+  "docx_paras": 440,
+  "docx_lines": 440,
+  "docx_clauses": 15,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "docx_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "n_status": 51,
+  "n_same": 51,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 44,
+  "anchor_tot": 44,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.62
+ },
+ {
+  "rel": "public_contracts/loan_guarantee/BOC_个人贷款保证合同_2025年版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人贷款保证合同_2025年版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts/loan_guarantee/BOC_个人贷款保证合同_2025年版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人贷款保证合同_2025年版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts\\loan_guarantee\\BOC_个人贷款保证合同_2025年版.docx",
+   "pages": 7,
+   "paragraphs": 244,
+   "chars": 4786,
+   "bold_paragraphs": 78,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.12
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "pdf_pages": 7,
+  "pdf_lines": 244,
+  "pdf_clauses": 14,
+  "docx_paras": 244,
+  "docx_lines": 244,
+  "docx_clauses": 14,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 37,
+  "anchor_tot": 37,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.68
+ },
+ {
+  "rel": "public_contracts/loan_guarantee/BOC_个人贷款合同_2025年版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人贷款合同_2025年版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts/loan_guarantee/BOC_个人贷款合同_2025年版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人贷款合同_2025年版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts\\loan_guarantee\\BOC_个人贷款合同_2025年版.docx",
+   "pages": 15,
+   "paragraphs": 579,
+   "chars": 11694,
+   "bold_paragraphs": 319,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.25
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "pdf_pages": 15,
+  "pdf_lines": 579,
+  "pdf_clauses": 17,
+  "docx_paras": 579,
+  "docx_lines": 579,
+  "docx_clauses": 17,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "docx_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "n_status": 51,
+  "n_same": 51,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 44,
+  "anchor_tot": 44,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.66
+ },
+ {
+  "rel": "public_contracts/loan_guarantee/BOC_个人贷款抵押合同_2025年版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人贷款抵押合同_2025年版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts/loan_guarantee/BOC_个人贷款抵押合同_2025年版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\public_contracts\\loan_guarantee\\BOC_个人贷款抵押合同_2025年版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\public_contracts\\loan_guarantee\\BOC_个人贷款抵押合同_2025年版.docx",
+   "pages": 11,
+   "paragraphs": 354,
+   "chars": 7312,
+   "bold_paragraphs": 85,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.12
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "pdf_pages": 11,
+  "pdf_lines": 354,
+  "pdf_clauses": 16,
+  "docx_paras": 354,
+  "docx_lines": 354,
+  "docx_clauses": 16,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 36,
+  "anchor_tot": 36,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.5800000000000001
+ },
+ {
+  "rel": "real_cases/01_平安人寿_盛世福2025_重大疾病保险条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\01_平安人寿_盛世福2025_重大疾病保险条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/01_平安人寿_盛世福2025_重大疾病保险条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\01_平安人寿_盛世福2025_重大疾病保险条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\01_平安人寿_盛世福2025_重大疾病保险条款.docx",
+   "pages": 43,
+   "paragraphs": 2556,
+   "chars": 44764,
+   "bold_paragraphs": 769,
+   "toc_lines_dropped": 104,
+   "ocr_pages": 0,
+   "elapsed": 1.23
+  },
+  "packs": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "pdf_pages": 43,
+  "pdf_lines": 2660,
+  "pdf_clauses": 32,
+  "docx_paras": 2556,
+  "docx_lines": 2556,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 14,
+   "通过": 23,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 14,
+   "通过": 23,
+   "红线不合规": 0
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "GEN-017": "疑似缺失"
+  },
+  "prob_docx": {
+   "GEN-017": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 40,
+  "anchor_tot": 40,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 1.5899999999999999
+ },
+ {
+  "rel": "real_cases/02_平安人寿_个人重大疾病保险B款条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\02_平安人寿_个人重大疾病保险B款条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/02_平安人寿_个人重大疾病保险B款条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\02_平安人寿_个人重大疾病保险B款条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\02_平安人寿_个人重大疾病保险B款条款.docx",
+   "pages": 30,
+   "paragraphs": 1440,
+   "chars": 30400,
+   "bold_paragraphs": 369,
+   "toc_lines_dropped": 75,
+   "ocr_pages": 0,
+   "elapsed": 0.59
+  },
+  "packs": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "pdf_pages": 30,
+  "pdf_lines": 1515,
+  "pdf_clauses": 24,
+  "docx_paras": 1440,
+  "docx_lines": 1440,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 13,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 3
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 13,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 3
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "GEN-009": "疑似缺失"
+  },
+  "prob_docx": {
+   "GEN-009": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 35,
+  "anchor_tot": 35,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.9299999999999999
+ },
+ {
+  "rel": "real_cases/03_平安人寿_附加多次给付2025_重大疾病保险条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\03_平安人寿_附加多次给付2025_重大疾病保险条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/03_平安人寿_附加多次给付2025_重大疾病保险条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\03_平安人寿_附加多次给付2025_重大疾病保险条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\03_平安人寿_附加多次给付2025_重大疾病保险条款.docx",
+   "pages": 30,
+   "paragraphs": 1822,
+   "chars": 30845,
+   "bold_paragraphs": 576,
+   "toc_lines_dropped": 81,
+   "ocr_pages": 0,
+   "elapsed": 0.92
+  },
+  "packs": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "pdf_pages": 30,
+  "pdf_lines": 1903,
+  "pdf_clauses": 23,
+  "docx_paras": 1822,
+  "docx_lines": 1822,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 2,
+   "需人工确认": 14,
+   "通过": 22,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 2,
+   "需人工确认": 14,
+   "通过": 22,
+   "红线不合规": 0
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "CI-009": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "prob_docx": {
+   "CI-009": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 39,
+  "anchor_tot": 39,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 1.19
+ },
+ {
+  "rel": "real_cases/04_平安健康_e生保医疗保险条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\04_平安健康_e生保医疗保险条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/04_平安健康_e生保医疗保险条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\04_平安健康_e生保医疗保险条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\04_平安健康_e生保医疗保险条款.docx",
+   "pages": 10,
+   "paragraphs": 430,
+   "chars": 8527,
+   "bold_paragraphs": 129,
+   "toc_lines_dropped": 99,
+   "ocr_pages": 0,
+   "elapsed": 0.32
+  },
+  "packs": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "pdf_pages": 10,
+  "pdf_lines": 529,
+  "pdf_clauses": 43,
+  "docx_paras": 430,
+  "docx_lines": 430,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 41,
+  "n_same": 41,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "GEN-011": "疑似缺失"
+  },
+  "prob_docx": {
+   "GEN-011": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 44,
+  "anchor_tot": 44,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.68
+ },
+ {
+  "rel": "real_cases/05_众安在线_个人住院医疗保险条款_互联网2025版.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\05_众安在线_个人住院医疗保险条款_互联网2025版.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/05_众安在线_个人住院医疗保险条款_互联网2025版.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\05_众安在线_个人住院医疗保险条款_互联网2025版.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\05_众安在线_个人住院医疗保险条款_互联网2025版.docx",
+   "pages": 54,
+   "paragraphs": 1987,
+   "chars": 47725,
+   "bold_paragraphs": 821,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.77
+  },
+  "packs": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "pdf_pages": 54,
+  "pdf_lines": 1987,
+  "pdf_clauses": 26,
+  "docx_paras": 1987,
+  "docx_lines": 1987,
+  "docx_clauses": 26,
+  "cls_pdf": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 41,
+  "n_same": 41,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "MED-001": "疑似缺失"
+  },
+  "prob_docx": {
+   "MED-001": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 40,
+  "anchor_tot": 40,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 1.4
+ },
+ {
+  "rel": "real_cases/06_众安在线_个人医疗保险条款_互联网2025版C款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\06_众安在线_个人医疗保险条款_互联网2025版C款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/06_众安在线_个人医疗保险条款_互联网2025版C款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\06_众安在线_个人医疗保险条款_互联网2025版C款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\06_众安在线_个人医疗保险条款_互联网2025版C款.docx",
+   "pages": 47,
+   "paragraphs": 1726,
+   "chars": 41541,
+   "bold_paragraphs": 728,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.56
+  },
+  "packs": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "pdf_pages": 47,
+  "pdf_lines": 1726,
+  "pdf_clauses": 26,
+  "docx_paras": 1726,
+  "docx_lines": 1726,
+  "docx_clauses": 26,
+  "cls_pdf": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 41,
+  "n_same": 41,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "MED-001": "疑似缺失"
+  },
+  "prob_docx": {
+   "MED-001": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 40,
+  "anchor_tot": 40,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 1.02
+ },
+ {
+  "rel": "real_cases/07_平安产险_意外伤害医疗保险_平安e生保款条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\07_平安产险_意外伤害医疗保险_平安e生保款条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/07_平安产险_意外伤害医疗保险_平安e生保款条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\07_平安产险_意外伤害医疗保险_平安e生保款条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\07_平安产险_意外伤害医疗保险_平安e生保款条款.docx",
+   "pages": 14,
+   "paragraphs": 659,
+   "chars": 14245,
+   "bold_paragraphs": 171,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.29
+  },
+  "packs": [
+   "common.yaml",
+   "medical.yaml",
+   "accident.yaml"
+  ],
+  "pdf_pages": 14,
+  "pdf_lines": 659,
+  "pdf_clauses": 66,
+  "docx_paras": 659,
+  "docx_lines": 659,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "medical.yaml",
+   "accident.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "medical.yaml",
+   "accident.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 53,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 25,
+   "通过": 25,
+   "红线不合规": 0,
+   "不适用": 3
+  },
+  "docx_sum": {
+   "总要点数": 53,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 25,
+   "通过": 25,
+   "红线不合规": 0,
+   "不适用": 3
+  },
+  "n_status": 53,
+  "n_same": 53,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 58,
+  "anchor_tot": 58,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.9
+ },
+ {
+  "rel": "real_cases/08_华贵人寿_华贵大麦2026_定期寿险条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\08_华贵人寿_华贵大麦2026_定期寿险条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/08_华贵人寿_华贵大麦2026_定期寿险条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\08_华贵人寿_华贵大麦2026_定期寿险条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\08_华贵人寿_华贵大麦2026_定期寿险条款.docx",
+   "pages": 12,
+   "paragraphs": 622,
+   "chars": 11645,
+   "bold_paragraphs": 208,
+   "toc_lines_dropped": 78,
+   "ocr_pages": 0,
+   "elapsed": 0.29
+  },
+  "packs": [
+   "common.yaml",
+   "life.yaml"
+  ],
+  "pdf_pages": 12,
+  "pdf_lines": 700,
+  "pdf_clauses": 35,
+  "docx_paras": 622,
+  "docx_lines": 622,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "life.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "life.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 17,
+   "通过": 20,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 17,
+   "通过": 20,
+   "红线不合规": 0
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "GEN-009": "疑似缺失"
+  },
+  "prob_docx": {
+   "GEN-009": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 38,
+  "anchor_tot": 38,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.71
+ },
+ {
+  "rel": "real_cases/09_平安产险_意外伤害保险_互联网版条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\09_平安产险_意外伤害保险_互联网版条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/09_平安产险_意外伤害保险_互联网版条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\09_平安产险_意外伤害保险_互联网版条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\09_平安产险_意外伤害保险_互联网版条款.docx",
+   "pages": 13,
+   "paragraphs": 539,
+   "chars": 11909,
+   "bold_paragraphs": 170,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.21
+  },
+  "packs": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "pdf_pages": 13,
+  "pdf_lines": 539,
+  "pdf_clauses": 28,
+  "docx_paras": 539,
+  "docx_lines": 539,
+  "docx_clauses": 28,
+  "cls_pdf": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 2,
+   "需人工确认": 15,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 2,
+   "需人工确认": 15,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 36,
+  "n_same": 36,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "GEN-012": "疑似缺失",
+   "GEN-014": "疑似缺失"
+  },
+  "prob_docx": {
+   "GEN-012": "疑似缺失",
+   "GEN-014": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 36,
+  "anchor_tot": 36,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.55
+ },
+ {
+  "rel": "real_cases/10_平安养老_个人综合意外伤害保险2020版条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\10_平安养老_个人综合意外伤害保险2020版条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases/10_平安养老_个人综合意外伤害保险2020版条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\real_cases\\10_平安养老_个人综合意外伤害保险2020版条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\real_cases\\10_平安养老_个人综合意外伤害保险2020版条款.docx",
+   "pages": 15,
+   "paragraphs": 464,
+   "chars": 11311,
+   "bold_paragraphs": 144,
+   "toc_lines_dropped": 68,
+   "ocr_pages": 0,
+   "elapsed": 0.26
+  },
+  "packs": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "pdf_pages": 15,
+  "pdf_lines": 532,
+  "pdf_clauses": 49,
+  "docx_paras": 464,
+  "docx_lines": 464,
+  "docx_clauses": 49,
+  "cls_pdf": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml"
+  ],
+  "cls_same": false,
+  "pdf_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 14,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 14,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 36,
+  "n_same": 36,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 40,
+  "anchor_tot": 40,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.59
+ },
+ {
+  "rel": "sample_critical_illness_scan.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\sample_critical_illness_scan.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\sample_critical_illness_scan.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\sample_critical_illness_scan.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\sample_critical_illness_scan.docx",
+   "pages": 3,
+   "paragraphs": 87,
+   "chars": 1931,
+   "bold_paragraphs": 0,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 3,
+   "elapsed": 19.04
+  },
+  "packs": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "pdf_pages": 3,
+  "pdf_lines": 87,
+  "pdf_clauses": 17,
+  "docx_paras": 87,
+  "docx_lines": 87,
+  "docx_clauses": 17,
+  "cls_pdf": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 6,
+   "疑似缺失": 2,
+   "需人工确认": 15,
+   "通过": 15,
+   "红线不合规": 5
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 7,
+   "疑似缺失": 2,
+   "需人工确认": 14,
+   "通过": 15,
+   "红线不合规": 6
+  },
+  "n_status": 38,
+  "n_same": 37,
+  "status_agree": 0.9736842105263158,
+  "prob_pdf": {
+   "CI-001": "不合规",
+   "CI-002": "不合规",
+   "CI-006": "不合规",
+   "GEN-002": "不合规",
+   "GEN-003": "不合规",
+   "CI-005": "不合规",
+   "GEN-017": "疑似缺失",
+   "GEN-020": "疑似缺失"
+  },
+  "prob_docx": {
+   "CI-001": "不合规",
+   "CI-002": "不合规",
+   "CI-006": "不合规",
+   "GEN-001": "不合规",
+   "GEN-002": "不合规",
+   "GEN-003": "不合规",
+   "CI-005": "不合规",
+   "GEN-017": "疑似缺失",
+   "GEN-020": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [
+   "GEN-001"
+  ],
+  "mism": [
+   [
+    "GEN-001",
+    "需人工确认",
+    "不合规"
+   ]
+  ],
+  "anchor_ok": 43,
+  "anchor_tot": 43,
+  "prob_anchor_ok": 13,
+  "prob_anchor_tot": 13,
+  "elapsed": 0.4
+ },
+ {
+  "rel": "sample_critical_illness_text.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\sample_critical_illness_text.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\sample_critical_illness_text.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\sample_critical_illness_text.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\sample_critical_illness_text.docx",
+   "pages": 3,
+   "paragraphs": 90,
+   "chars": 1934,
+   "bold_paragraphs": 28,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.06
+  },
+  "packs": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "pdf_pages": 3,
+  "pdf_lines": 90,
+  "pdf_clauses": 17,
+  "docx_paras": 90,
+  "docx_lines": 90,
+  "docx_clauses": 17,
+  "cls_pdf": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 7,
+   "疑似缺失": 2,
+   "需人工确认": 14,
+   "通过": 15,
+   "红线不合规": 6
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 7,
+   "疑似缺失": 2,
+   "需人工确认": 14,
+   "通过": 15,
+   "红线不合规": 6
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "CI-001": "不合规",
+   "CI-002": "不合规",
+   "CI-006": "不合规",
+   "GEN-001": "不合规",
+   "GEN-002": "不合规",
+   "GEN-003": "不合规",
+   "CI-005": "不合规",
+   "GEN-017": "疑似缺失",
+   "GEN-020": "疑似缺失"
+  },
+  "prob_docx": {
+   "CI-001": "不合规",
+   "CI-002": "不合规",
+   "CI-006": "不合规",
+   "GEN-001": "不合规",
+   "GEN-002": "不合规",
+   "GEN-003": "不合规",
+   "CI-005": "不合规",
+   "GEN-017": "疑似缺失",
+   "GEN-020": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 43,
+  "anchor_tot": 43,
+  "prob_anchor_ok": 13,
+  "prob_anchor_tot": 13,
+  "elapsed": 0.4
+ },
+ {
+  "rel": "sample_medical_compliant.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\sample_medical_compliant.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\sample_medical_compliant.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\sample_medical_compliant.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\sample_medical_compliant.docx",
+   "pages": 2,
+   "paragraphs": 59,
+   "chars": 1292,
+   "bold_paragraphs": 19,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.04
+  },
+  "packs": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "pdf_pages": 2,
+  "pdf_lines": 59,
+  "pdf_clauses": 13,
+  "docx_paras": 59,
+  "docx_lines": 59,
+  "docx_clauses": 13,
+  "cls_pdf": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 19,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 19,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 41,
+  "n_same": 41,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 43,
+  "anchor_tot": 43,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.34
+ },
+ {
+  "rel": "violation_cases/accident/01_沪74民终908号_平安意外伤害保险B款条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\accident\\01_沪74民终908号_平安意外伤害保险B款条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/accident/01_沪74民终908号_平安意外伤害保险B款条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\accident\\01_沪74民终908号_平安意外伤害保险B款条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\accident\\01_沪74民终908号_平安意外伤害保险B款条款.docx",
+   "pages": 37,
+   "paragraphs": 1264,
+   "chars": 32946,
+   "bold_paragraphs": 402,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.44
+  },
+  "packs": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "pdf_pages": 37,
+  "pdf_lines": 1264,
+  "pdf_clauses": 117,
+  "docx_paras": 1264,
+  "docx_lines": 1264,
+  "docx_clauses": 117,
+  "cls_pdf": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 15,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "docx_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 15,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "n_status": 36,
+  "n_same": 36,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "GEN-014": "疑似缺失"
+  },
+  "prob_docx": {
+   "GEN-014": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 36,
+  "anchor_tot": 36,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.8600000000000001
+ },
+ {
+  "rel": "violation_cases/accident/02_沪74民终1494号_平安驾乘人员意外伤害保险条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\accident\\02_沪74民终1494号_平安驾乘人员意外伤害保险条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/accident/02_沪74民终1494号_平安驾乘人员意外伤害保险条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\accident\\02_沪74民终1494号_平安驾乘人员意外伤害保险条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\accident\\02_沪74民终1494号_平安驾乘人员意外伤害保险条款.docx",
+   "pages": 36,
+   "paragraphs": 608,
+   "chars": 14218,
+   "bold_paragraphs": 204,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.22
+  },
+  "packs": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "pdf_pages": 36,
+  "pdf_lines": 608,
+  "pdf_clauses": 78,
+  "docx_paras": 608,
+  "docx_lines": 608,
+  "docx_clauses": 78,
+  "cls_pdf": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "accident.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 15,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "docx_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 15,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "n_status": 36,
+  "n_same": 36,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "GEN-014": "疑似缺失"
+  },
+  "prob_docx": {
+   "GEN-014": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 36,
+  "anchor_tot": 36,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.54
+ },
+ {
+  "rel": "violation_cases/annuity/01_沪0104民初27257号_招商信诺招盈三号年金条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\annuity\\01_沪0104民初27257号_招商信诺招盈三号年金条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/annuity/01_沪0104民初27257号_招商信诺招盈三号年金条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\annuity\\01_沪0104民初27257号_招商信诺招盈三号年金条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\annuity\\01_沪0104民初27257号_招商信诺招盈三号年金条款.docx",
+   "pages": 19,
+   "paragraphs": 854,
+   "chars": 17336,
+   "bold_paragraphs": 155,
+   "toc_lines_dropped": 75,
+   "ocr_pages": 0,
+   "elapsed": 0.29
+  },
+  "packs": [
+   "common.yaml",
+   "annuity.yaml"
+  ],
+  "pdf_pages": 19,
+  "pdf_lines": 929,
+  "pdf_clauses": 18,
+  "docx_paras": 854,
+  "docx_lines": 854,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "annuity.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "annuity.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 4,
+   "需人工确认": 12,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "docx_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 4,
+   "需人工确认": 12,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "n_status": 36,
+  "n_same": 36,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "ANN-009": "疑似缺失",
+   "GEN-009": "疑似缺失",
+   "GEN-014": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "prob_docx": {
+   "ANN-009": "疑似缺失",
+   "GEN-009": "疑似缺失",
+   "GEN-014": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 27,
+  "anchor_tot": 27,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.6799999999999999
+ },
+ {
+  "rel": "violation_cases/annuity/02_辽0211民初1732号_平安财富鑫生年金条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\annuity\\02_辽0211民初1732号_平安财富鑫生年金条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/annuity/02_辽0211民初1732号_平安财富鑫生年金条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\annuity\\02_辽0211民初1732号_平安财富鑫生年金条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\annuity\\02_辽0211民初1732号_平安财富鑫生年金条款.docx",
+   "pages": 7,
+   "paragraphs": 266,
+   "chars": 5498,
+   "bold_paragraphs": 77,
+   "toc_lines_dropped": 82,
+   "ocr_pages": 0,
+   "elapsed": 0.17
+  },
+  "packs": [
+   "common.yaml",
+   "annuity.yaml"
+  ],
+  "pdf_pages": 7,
+  "pdf_lines": 348,
+  "pdf_clauses": 27,
+  "docx_paras": 266,
+  "docx_lines": 266,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "annuity.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "annuity.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 3,
+   "需人工确认": 12,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "docx_sum": {
+   "总要点数": 36,
+   "不合规": 0,
+   "疑似缺失": 3,
+   "需人工确认": 12,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 2
+  },
+  "n_status": 36,
+  "n_same": 36,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "ANN-009": "疑似缺失",
+   "GEN-009": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "prob_docx": {
+   "ANN-009": "疑似缺失",
+   "GEN-009": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 32,
+  "anchor_tot": 32,
+  "prob_anchor_ok": 2,
+  "prob_anchor_tot": 2,
+  "elapsed": 0.44999999999999996
+ },
+ {
+  "rel": "violation_cases/auto/01_沪74民终841号_太保车险2020版条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\auto\\01_沪74民终841号_太保车险2020版条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/auto/01_沪74民终841号_太保车险2020版条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\auto\\01_沪74民终841号_太保车险2020版条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\auto\\01_沪74民终841号_太保车险2020版条款.docx",
+   "pages": 16,
+   "paragraphs": 998,
+   "chars": 13345,
+   "bold_paragraphs": 0,
+   "toc_lines_dropped": 82,
+   "ocr_pages": 0,
+   "elapsed": 0.26
+  },
+  "packs": [
+   "common.yaml",
+   "auto.yaml"
+  ],
+  "pdf_pages": 16,
+  "pdf_lines": 1080,
+  "pdf_clauses": 88,
+  "docx_paras": 998,
+  "docx_lines": 998,
+  "docx_clauses": 88,
+  "cls_pdf": [
+   "common.yaml",
+   "auto.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "auto.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 34,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 15,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 34,
+   "不合规": 1,
+   "疑似缺失": 0,
+   "需人工确认": 14,
+   "通过": 18,
+   "红线不合规": 1,
+   "不适用": 1
+  },
+  "n_status": 34,
+  "n_same": 33,
+  "status_agree": 0.9705882352941176,
+  "prob_pdf": {},
+  "prob_docx": {
+   "GEN-001": "不合规"
+  },
+  "only_pdf": [],
+  "only_docx": [
+   "GEN-001"
+  ],
+  "mism": [
+   [
+    "GEN-001",
+    "需人工确认",
+    "不合规"
+   ]
+  ],
+  "anchor_ok": 35,
+  "anchor_tot": 35,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.61
+ },
+ {
+  "rel": "violation_cases/auto/02_沪74民终665号_太保车险2014版条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\auto\\02_沪74民终665号_太保车险2014版条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/auto/02_沪74民终665号_太保车险2014版条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\auto\\02_沪74民终665号_太保车险2014版条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\auto\\02_沪74民终665号_太保车险2014版条款.docx",
+   "pages": 21,
+   "paragraphs": 723,
+   "chars": 17078,
+   "bold_paragraphs": 307,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.25
+  },
+  "packs": [
+   "common.yaml",
+   "auto.yaml"
+  ],
+  "pdf_pages": 21,
+  "pdf_lines": 723,
+  "pdf_clauses": 101,
+  "docx_paras": 723,
+  "docx_lines": 723,
+  "docx_clauses": 101,
+  "cls_pdf": [
+   "common.yaml",
+   "auto.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "auto.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 34,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 14,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 34,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 14,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 34,
+  "n_same": 34,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 35,
+  "anchor_tot": 35,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.67
+ },
+ {
+  "rel": "violation_cases/bank_creditcard/01_沪0101民初24075号_建行龙卡信用卡领用协议.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_creditcard\\01_沪0101民初24075号_建行龙卡信用卡领用协议.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/bank_creditcard/01_沪0101民初24075号_建行龙卡信用卡领用协议.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_creditcard\\01_沪0101民初24075号_建行龙卡信用卡领用协议.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\bank_creditcard\\01_沪0101民初24075号_建行龙卡信用卡领用协议.docx",
+   "pages": 15,
+   "paragraphs": 367,
+   "chars": 9539,
+   "bold_paragraphs": 194,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.14
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "pdf_pages": 15,
+  "pdf_lines": 367,
+  "pdf_clauses": 1,
+  "docx_paras": 367,
+  "docx_lines": 367,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 6,
+   "需人工确认": 27,
+   "通过": 17,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 6,
+   "需人工确认": 27,
+   "通过": 17,
+   "红线不合规": 0
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失"
+  },
+  "prob_docx": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-007": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 41,
+  "anchor_tot": 41,
+  "prob_anchor_ok": 4,
+  "prob_anchor_tot": 4,
+  "elapsed": 0.43
+ },
+ {
+  "rel": "violation_cases/bank_creditcard/02_沪0117民初15129号_农行金穗信用卡领用合约.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_creditcard\\02_沪0117民初15129号_农行金穗信用卡领用合约.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/bank_creditcard/02_沪0117民初15129号_农行金穗信用卡领用合约.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_creditcard\\02_沪0117民初15129号_农行金穗信用卡领用合约.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\bank_creditcard\\02_沪0117民初15129号_农行金穗信用卡领用合约.docx",
+   "pages": 12,
+   "paragraphs": 363,
+   "chars": 11154,
+   "bold_paragraphs": 240,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.15
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "pdf_pages": 12,
+  "pdf_lines": 363,
+  "pdf_clauses": 4,
+  "docx_paras": 363,
+  "docx_lines": 363,
+  "docx_clauses": 4,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_creditcard.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 5,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 5,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失"
+  },
+  "prob_docx": {
+   "BCC-001": "疑似缺失",
+   "BCC-004": "疑似缺失",
+   "BCC-002": "疑似缺失",
+   "BCC-003": "疑似缺失",
+   "BCC-018": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 37,
+  "anchor_tot": 37,
+  "prob_anchor_ok": 3,
+  "prob_anchor_tot": 3,
+  "elapsed": 0.55
+ },
+ {
+  "rel": "violation_cases/bank_general/01_宜商初字第0534号_中行长城借记卡章程.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_general\\01_宜商初字第0534号_中行长城借记卡章程.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/bank_general/01_宜商初字第0534号_中行长城借记卡章程.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_general\\01_宜商初字第0534号_中行长城借记卡章程.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\bank_general\\01_宜商初字第0534号_中行长城借记卡章程.docx",
+   "pages": 21,
+   "paragraphs": 638,
+   "chars": 15378,
+   "bold_paragraphs": 278,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.22
+  },
+  "packs": [
+   "bank_general.yaml"
+  ],
+  "pdf_pages": 21,
+  "pdf_lines": 638,
+  "pdf_clauses": 55,
+  "docx_paras": 638,
+  "docx_lines": 638,
+  "docx_clauses": 55,
+  "cls_pdf": [
+   "bank_general.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 30,
+   "不合规": 1,
+   "疑似缺失": 0,
+   "需人工确认": 16,
+   "通过": 12,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 30,
+   "不合规": 1,
+   "疑似缺失": 0,
+   "需人工确认": 16,
+   "通过": 12,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 30,
+  "n_same": 30,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BGEN-017": "不合规"
+  },
+  "prob_docx": {
+   "BGEN-017": "不合规"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 21,
+  "anchor_tot": 21,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.47
+ },
+ {
+  "rel": "violation_cases/bank_general/02_常民二终字第581号_中行个人开户及综合服务协议书.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_general\\02_常民二终字第581号_中行个人开户及综合服务协议书.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/bank_general/02_常民二终字第581号_中行个人开户及综合服务协议书.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_general\\02_常民二终字第581号_中行个人开户及综合服务协议书.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\bank_general\\02_常民二终字第581号_中行个人开户及综合服务协议书.docx",
+   "pages": 12,
+   "paragraphs": 515,
+   "chars": 14402,
+   "bold_paragraphs": 136,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.2
+  },
+  "packs": [
+   "bank_general.yaml"
+  ],
+  "pdf_pages": 12,
+  "pdf_lines": 515,
+  "pdf_clauses": 17,
+  "docx_paras": 515,
+  "docx_lines": 515,
+  "docx_clauses": 17,
+  "cls_pdf": [
+   "bank_general.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 30,
+   "不合规": 1,
+   "疑似缺失": 0,
+   "需人工确认": 16,
+   "通过": 12,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 30,
+   "不合规": 1,
+   "疑似缺失": 0,
+   "需人工确认": 16,
+   "通过": 12,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 30,
+  "n_same": 30,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BGEN-002": "不合规"
+  },
+  "prob_docx": {
+   "BGEN-002": "不合规"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 24,
+  "anchor_tot": 24,
+  "prob_anchor_ok": 4,
+  "prob_anchor_tot": 4,
+  "elapsed": 0.49
+ },
+ {
+  "rel": "violation_cases/bank_guarantee/01_闽民终字第692号_中行个人贷款保证合同.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_guarantee\\01_闽民终字第692号_中行个人贷款保证合同.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/bank_guarantee/01_闽民终字第692号_中行个人贷款保证合同.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_guarantee\\01_闽民终字第692号_中行个人贷款保证合同.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\bank_guarantee\\01_闽民终字第692号_中行个人贷款保证合同.docx",
+   "pages": 7,
+   "paragraphs": 244,
+   "chars": 4786,
+   "bold_paragraphs": 78,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.09
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "pdf_pages": 7,
+  "pdf_lines": 244,
+  "pdf_clauses": 14,
+  "docx_paras": 244,
+  "docx_lines": 244,
+  "docx_clauses": 14,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 37,
+  "anchor_tot": 37,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.47
+ },
+ {
+  "rel": "violation_cases/bank_guarantee/02_浙台商终字第688号_中行个人循环贷款最高额保证合同.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_guarantee\\02_浙台商终字第688号_中行个人循环贷款最高额保证合同.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/bank_guarantee/02_浙台商终字第688号_中行个人循环贷款最高额保证合同.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_guarantee\\02_浙台商终字第688号_中行个人循环贷款最高额保证合同.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\bank_guarantee\\02_浙台商终字第688号_中行个人循环贷款最高额保证合同.docx",
+   "pages": 7,
+   "paragraphs": 251,
+   "chars": 5205,
+   "bold_paragraphs": 80,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.09
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "pdf_pages": 7,
+  "pdf_lines": 251,
+  "pdf_clauses": 15,
+  "docx_paras": 251,
+  "docx_lines": 251,
+  "docx_clauses": 15,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_guarantee.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "docx_sum": {
+   "总要点数": 50,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 17,
+   "红线不合规": 0,
+   "不适用": 5
+  },
+  "n_status": 50,
+  "n_same": 50,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 37,
+  "anchor_tot": 37,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.51
+ },
+ {
+  "rel": "violation_cases/bank_loan/01_沪0104民初15095号_中行个人二手住房贷款合同.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_loan\\01_沪0104民初15095号_中行个人二手住房贷款合同.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/bank_loan/01_沪0104民初15095号_中行个人二手住房贷款合同.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_loan\\01_沪0104民初15095号_中行个人二手住房贷款合同.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\bank_loan\\01_沪0104民初15095号_中行个人二手住房贷款合同.docx",
+   "pages": 17,
+   "paragraphs": 665,
+   "chars": 13989,
+   "bold_paragraphs": 354,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.36
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "pdf_pages": 17,
+  "pdf_lines": 665,
+  "pdf_clauses": 18,
+  "docx_paras": 665,
+  "docx_lines": 665,
+  "docx_clauses": 18,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "docx_sum": {
+   "总要点数": 51,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 19,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "n_status": 51,
+  "n_same": 51,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 44,
+  "anchor_tot": 44,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.63
+ },
+ {
+  "rel": "violation_cases/bank_loan/02_沪74民终1673号_浦发个人购房担保借款合同.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_loan\\02_沪74民终1673号_浦发个人购房担保借款合同.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/bank_loan/02_沪74民终1673号_浦发个人购房担保借款合同.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\bank_loan\\02_沪74民终1673号_浦发个人购房担保借款合同.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\bank_loan\\02_沪74民终1673号_浦发个人购房担保借款合同.docx",
+   "pages": 31,
+   "paragraphs": 883,
+   "chars": 20848,
+   "bold_paragraphs": 127,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.29
+  },
+  "packs": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "pdf_pages": 31,
+  "pdf_lines": 883,
+  "pdf_clauses": 15,
+  "docx_paras": 883,
+  "docx_lines": 883,
+  "docx_clauses": 15,
+  "cls_pdf": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_docx": [
+   "bank_general.yaml",
+   "bank_loan.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 51,
+   "不合规": 1,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "docx_sum": {
+   "总要点数": 51,
+   "不合规": 1,
+   "疑似缺失": 0,
+   "需人工确认": 28,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 4
+  },
+  "n_status": 51,
+  "n_same": 51,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "BGEN-008": "不合规"
+  },
+  "prob_docx": {
+   "BGEN-008": "不合规"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 44,
+  "anchor_tot": 44,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.88
+ },
+ {
+  "rel": "violation_cases/critical_illness/01_沪74民终455号_信泰及时雨典藏版重疾条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\critical_illness\\01_沪74民终455号_信泰及时雨典藏版重疾条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/critical_illness/01_沪74民终455号_信泰及时雨典藏版重疾条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\critical_illness\\01_沪74民终455号_信泰及时雨典藏版重疾条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\critical_illness\\01_沪74民终455号_信泰及时雨典藏版重疾条款.docx",
+   "pages": 80,
+   "paragraphs": 14224,
+   "chars": 102976,
+   "bold_paragraphs": 708,
+   "toc_lines_dropped": 126,
+   "ocr_pages": 0,
+   "elapsed": 5.09
+  },
+  "packs": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "pdf_pages": 80,
+  "pdf_lines": 14350,
+  "pdf_clauses": 1896,
+  "docx_paras": 14224,
+  "docx_lines": 14224,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 14,
+   "通过": 24,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 14,
+   "通过": 24,
+   "红线不合规": 0
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 40,
+  "anchor_tot": 40,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 2.95
+ },
+ {
+  "rel": "violation_cases/critical_illness/02_沪74民终529号_人保健康鑫享如意重疾条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\critical_illness\\02_沪74民终529号_人保健康鑫享如意重疾条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/critical_illness/02_沪74民终529号_人保健康鑫享如意重疾条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\critical_illness\\02_沪74民终529号_人保健康鑫享如意重疾条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\critical_illness\\02_沪74民终529号_人保健康鑫享如意重疾条款.docx",
+   "pages": 36,
+   "paragraphs": 1296,
+   "chars": 32578,
+   "bold_paragraphs": 211,
+   "toc_lines_dropped": 101,
+   "ocr_pages": 0,
+   "elapsed": 0.43
+  },
+  "packs": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "pdf_pages": 36,
+  "pdf_lines": 1397,
+  "pdf_clauses": 48,
+  "docx_paras": 1296,
+  "docx_lines": 1296,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "critical_illness.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 14,
+   "通过": 24,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 14,
+   "通过": 24,
+   "红线不合规": 0
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 39,
+  "anchor_tot": 39,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.96
+ },
+ {
+  "rel": "violation_cases/life/01_陕01民终2464号_平安福2018终身寿险条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\life\\01_陕01民终2464号_平安福2018终身寿险条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/life/01_陕01民终2464号_平安福2018终身寿险条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\life\\01_陕01民终2464号_平安福2018终身寿险条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\life\\01_陕01民终2464号_平安福2018终身寿险条款.docx",
+   "pages": 8,
+   "paragraphs": 290,
+   "chars": 6410,
+   "bold_paragraphs": 71,
+   "toc_lines_dropped": 136,
+   "ocr_pages": 0,
+   "elapsed": 0.16
+  },
+  "packs": [
+   "common.yaml",
+   "life.yaml"
+  ],
+  "pdf_pages": 8,
+  "pdf_lines": 426,
+  "pdf_clauses": 27,
+  "docx_paras": 290,
+  "docx_lines": 290,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "life.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "life.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 3,
+   "需人工确认": 17,
+   "通过": 18,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 3,
+   "需人工确认": 17,
+   "通过": 18,
+   "红线不合规": 0
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "LIFE-001": "疑似缺失",
+   "GEN-009": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "prob_docx": {
+   "LIFE-001": "疑似缺失",
+   "GEN-009": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 38,
+  "anchor_tot": 38,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.47
+ },
+ {
+  "rel": "violation_cases/life/02_云2302民初894号_平安福至尊18终身寿险条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\life\\02_云2302民初894号_平安福至尊18终身寿险条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/life/02_云2302民初894号_平安福至尊18终身寿险条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\life\\02_云2302民初894号_平安福至尊18终身寿险条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\life\\02_云2302民初894号_平安福至尊18终身寿险条款.docx",
+   "pages": 8,
+   "paragraphs": 290,
+   "chars": 6410,
+   "bold_paragraphs": 71,
+   "toc_lines_dropped": 136,
+   "ocr_pages": 0,
+   "elapsed": 0.14
+  },
+  "packs": [
+   "common.yaml",
+   "life.yaml"
+  ],
+  "pdf_pages": 8,
+  "pdf_lines": 426,
+  "pdf_clauses": 27,
+  "docx_paras": 290,
+  "docx_lines": 290,
+  "docx_clauses": 1,
+  "cls_pdf": [
+   "common.yaml",
+   "life.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "life.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 3,
+   "需人工确认": 17,
+   "通过": 18,
+   "红线不合规": 0
+  },
+  "docx_sum": {
+   "总要点数": 38,
+   "不合规": 0,
+   "疑似缺失": 3,
+   "需人工确认": 17,
+   "通过": 18,
+   "红线不合规": 0
+  },
+  "n_status": 38,
+  "n_same": 38,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "LIFE-001": "疑似缺失",
+   "GEN-009": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "prob_docx": {
+   "LIFE-001": "疑似缺失",
+   "GEN-009": "疑似缺失",
+   "GEN-017": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 38,
+  "anchor_tot": 38,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.48
+ },
+ {
+  "rel": "violation_cases/medical/01_沪74民终182号_平安全球2018团体医疗条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\medical\\01_沪74民终182号_平安全球2018团体医疗条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/medical/01_沪74民终182号_平安全球2018团体医疗条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\medical\\01_沪74民终182号_平安全球2018团体医疗条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\medical\\01_沪74民终182号_平安全球2018团体医疗条款.docx",
+   "pages": 34,
+   "paragraphs": 987,
+   "chars": 18803,
+   "bold_paragraphs": 31,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.36
+  },
+  "packs": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "pdf_pages": 34,
+  "pdf_lines": 987,
+  "pdf_clauses": 28,
+  "docx_paras": 987,
+  "docx_lines": 987,
+  "docx_clauses": 28,
+  "cls_pdf": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 19,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 19,
+   "通过": 21,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 41,
+  "n_same": 41,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 45,
+  "anchor_tot": 45,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.74
+ },
+ {
+  "rel": "violation_cases/medical/02_沪0101民初11980号_众安尊享e生2019条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\medical\\02_沪0101民初11980号_众安尊享e生2019条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/medical/02_沪0101民初11980号_众安尊享e生2019条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\medical\\02_沪0101民初11980号_众安尊享e生2019条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\medical\\02_沪0101民初11980号_众安尊享e生2019条款.docx",
+   "pages": 29,
+   "paragraphs": 1197,
+   "chars": 30239,
+   "bold_paragraphs": 430,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.41
+  },
+  "packs": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "pdf_pages": 29,
+  "pdf_lines": 1197,
+  "pdf_clauses": 28,
+  "docx_paras": 1197,
+  "docx_lines": 1197,
+  "docx_clauses": 28,
+  "cls_pdf": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "medical.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "docx_sum": {
+   "总要点数": 41,
+   "不合规": 0,
+   "疑似缺失": 1,
+   "需人工确认": 19,
+   "通过": 20,
+   "红线不合规": 0,
+   "不适用": 1
+  },
+  "n_status": 41,
+  "n_same": 41,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "MED-001": "疑似缺失"
+  },
+  "prob_docx": {
+   "MED-001": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 40,
+  "anchor_tot": 40,
+  "prob_anchor_ok": 1,
+  "prob_anchor_tot": 1,
+  "elapsed": 0.87
+ },
+ {
+  "rel": "violation_cases/property_liability/01_沪74民终902号_平安雇主责任险A款条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\property_liability\\01_沪74民终902号_平安雇主责任险A款条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/property_liability/01_沪74民终902号_平安雇主责任险A款条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\property_liability\\01_沪74民终902号_平安雇主责任险A款条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\property_liability\\01_沪74民终902号_平安雇主责任险A款条款.docx",
+   "pages": 9,
+   "paragraphs": 314,
+   "chars": 7298,
+   "bold_paragraphs": 152,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.12
+  },
+  "packs": [
+   "common.yaml",
+   "property_liability.yaml"
+  ],
+  "pdf_pages": 9,
+  "pdf_lines": 314,
+  "pdf_clauses": 35,
+  "docx_paras": 314,
+  "docx_lines": 314,
+  "docx_clauses": 35,
+  "cls_pdf": [
+   "common.yaml",
+   "property_liability.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "property_liability.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 37,
+   "不合规": 0,
+   "疑似缺失": 2,
+   "需人工确认": 14,
+   "通过": 15,
+   "红线不合规": 0,
+   "不适用": 6
+  },
+  "docx_sum": {
+   "总要点数": 37,
+   "不合规": 0,
+   "疑似缺失": 2,
+   "需人工确认": 14,
+   "通过": 15,
+   "红线不合规": 0,
+   "不适用": 6
+  },
+  "n_status": 37,
+  "n_same": 37,
+  "status_agree": 1.0,
+  "prob_pdf": {
+   "GEN-014": "疑似缺失",
+   "PROP-002": "疑似缺失"
+  },
+  "prob_docx": {
+   "GEN-014": "疑似缺失",
+   "PROP-002": "疑似缺失"
+  },
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 27,
+  "anchor_tot": 27,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.43
+ },
+ {
+  "rel": "violation_cases/property_liability/02_沪74民终770号_平安财产一切险条款.pdf",
+  "pdf": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\property_liability\\02_沪74民终770号_平安财产一切险条款.pdf",
+  "docx": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases/property_liability/02_沪74民终770号_平安财产一切险条款.docx",
+  "convert": {
+   "src": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\violation_cases\\property_liability\\02_沪74民终770号_平安财产一切险条款.pdf",
+   "out": "D:\\workbuddy\\2026-12-14-11-47-02\\insurance_audit\\data\\samples\\pdf2docx\\violation_cases\\property_liability\\02_沪74民终770号_平安财产一切险条款.docx",
+   "pages": 30,
+   "paragraphs": 1065,
+   "chars": 25798,
+   "bold_paragraphs": 352,
+   "toc_lines_dropped": 0,
+   "ocr_pages": 0,
+   "elapsed": 0.34
+  },
+  "packs": [
+   "common.yaml",
+   "property_liability.yaml"
+  ],
+  "pdf_pages": 30,
+  "pdf_lines": 1065,
+  "pdf_clauses": 129,
+  "docx_paras": 1065,
+  "docx_lines": 1065,
+  "docx_clauses": 129,
+  "cls_pdf": [
+   "common.yaml",
+   "property_liability.yaml"
+  ],
+  "cls_docx": [
+   "common.yaml",
+   "property_liability.yaml"
+  ],
+  "cls_same": true,
+  "pdf_sum": {
+   "总要点数": 37,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 13,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 6
+  },
+  "docx_sum": {
+   "总要点数": 37,
+   "不合规": 0,
+   "疑似缺失": 0,
+   "需人工确认": 13,
+   "通过": 18,
+   "红线不合规": 0,
+   "不适用": 6
+  },
+  "n_status": 37,
+  "n_same": 37,
+  "status_agree": 1.0,
+  "prob_pdf": {},
+  "prob_docx": {},
+  "only_pdf": [],
+  "only_docx": [],
+  "mism": [],
+  "anchor_ok": 32,
+  "anchor_tot": 32,
+  "prob_anchor_ok": 0,
+  "prob_anchor_tot": 0,
+  "elapsed": 0.62
+ }
+]

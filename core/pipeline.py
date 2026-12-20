@@ -16,17 +16,20 @@
 """
 from __future__ import annotations
 
+import copy
 import os
 import time
 from typing import Dict, Iterable, List, Optional, Sequence
 
+from . import batch as batch_mod
 from . import report as report_mod
 from .annotate import annotate_bytes
 from .annotate_docx import annotate_docx
-from .classify import ai_route, classify_document, llm_refine
+from .classify import ai_route, classify_document, content_pack_filter, llm_refine
 from .clause import parse_clauses
 from .engine import ST_FAIL, ST_MISSING, ST_NA, ST_PASS, ST_REVIEW, run_audit, summarize
 from .loader import IMAGE_EXT, load_document
+from .registry import list_packs
 
 CHANNEL_PDF = "pdf"
 CHANNEL_DOCX = "docx"
@@ -60,6 +63,21 @@ def classify_loaded(doc, *, llm=None, ai_select: bool = False):
             res = ai_route(doc, res, llm)
         elif res.gate == "合同" and res.confidence == "低":
             res = llm_refine(res, (res.evidence or {}).get("zone", ""), llm)
+    # 按文件内容复核要点包（含 AI 调整后的结果）：剔除与内容明显不符的包（错域 / 类型无内容支持）
+    if res.gate == "合同" and res.packs:
+        kept, dropped, _cinfo = content_pack_filter(doc, res.packs)
+        if dropped:
+            res = copy.deepcopy(res)
+            drop_set = {d["file"] for d in dropped}
+            res.packs = [f for f in res.packs if f not in drop_set]
+            res.business_packs = [p for p in (res.business_packs or []) if f"{p}.yaml" not in drop_set]
+            ev = res.evidence if isinstance(res.evidence, dict) else {}
+            ev["content_filter"] = {"dropped": dropped}
+            notes = ev.setdefault("notes", [])
+            if isinstance(notes, list):
+                notes.append("已按文件内容过滤要点包：" + "；".join(
+                    f"{d['label']}（{d['reason']}）" for d in dropped))
+            res.evidence = ev
     return res
 
 
@@ -78,8 +96,8 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
                    meta_extra: Optional[Dict[str, str]] = None,
                    ai_review: bool = False, ai_recheck_pass: bool = False, ai_advice: bool = False,
                    skip_checkpoints: Optional[Dict[str, str]] = None,
-                   doc=None, progress=None) -> Dict[str, object]:
-    """单文件审查：加载 → 条款切分 → 逐要点判定 → 汇总 → 意见书 Markdown + 台账 CSV 字节。
+                   doc=None, progress=None, batch=None, content_filter: bool = True) -> Dict[str, object]:
+    """单文件审查：加载 → 条款切分 → 逐要点判定 → 汇总 → 意见书 Markdown / DOCX + 台账 CSV 字节。
 
     :param checkpoints: load_checkpoints() 已加载的要点（按所选包给出，含 _basis / _domain）
     :param ai_review: 规则结论 AI 复核（仅 use_llm 生效）：对规则判出的不合规/疑似缺失再复核，可回验改判
@@ -88,7 +106,11 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
     :param skip_checkpoints: {要点id: 原因}（来自 AI 选包），这些要点直接记为“不适用”
     :param doc: 已加载的 Document（例如类型识别阶段已解析/OCR 过），传入则跳过重复 load_document
     :param progress: OCR 进度回调 progress(done, total, message)（仅当未传 doc 时生效）
-    :return: dict(name/path/channel/doc/clauses/findings/summary/meta/md/csv/elapsed/llm_error/used_llm/ai_stats)
+    :param batch: T3 长文档上下文预算配置（dict / BatchConfig；仅正文 ≥ char_threshold 时生效）
+    :param content_filter: 按文件内容筛选要点包（默认开）：剔除与内容明显不符的包（错域 / 类型无内容支持），
+        剔除明细写入 meta["packs_dropped"] 与返回值 packs_filtered；若所选包全部被剔除则抛 ValueError
+    :return: dict(name/path/channel/doc/clauses/findings/summary/meta/md/csv/docx/names/elapsed/llm_error/used_llm/ai_stats/batch_used/packs_filtered/content_info)
+             （docx = 预审意见书 DOCX 字节流；names = 四导出文件名规范 {opinion_docx/opinion_md/ledger_csv/annotated_docx/annotated_pdf}）
     """
     channel = detect_channel(path)
     if not channel:
@@ -99,12 +121,38 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
     clauses = parse_clauses(doc)
     active_llm = bool(use_llm and llm is not None and getattr(llm, "enabled", False))
     skip_map = {str(k).strip(): str(v).strip() for k, v in (skip_checkpoints or {}).items() if str(k).strip()}
-    findings = run_audit(doc, clauses, checkpoints, llm, use_llm=active_llm,
+
+    # ---- 按文件内容筛选要点包：剔除错域 / 类型无内容支持的包
+    cps = list(checkpoints or [])
+    packs_filtered: List[dict] = []
+    content_info: Dict[str, object] = {}
+    kept_files: List[str] = []
+    if content_filter and cps:
+        pfiles: List[str] = []
+        for cp in cps:
+            pf = str(cp.get("_file") or "")
+            if pf and pf not in pfiles:
+                pfiles.append(pf)
+        if pfiles:
+            kept_files, dropped, content_info = content_pack_filter(doc, pfiles)
+            if dropped:
+                packs_filtered = dropped
+                drop_set = {d["file"] for d in dropped}
+                cps = [cp for cp in cps if str(cp.get("_file") or "") not in drop_set]
+                if not cps:
+                    why = "；".join(f"{d['label']}（{d['file']}）——{d['reason']}" for d in dropped)
+                    raise ValueError(f"所选要点包均与文件内容不符，已全部剔除，无法审查：{why}")
+
+    findings = run_audit(doc, clauses, cps, llm, use_llm=active_llm,
                          ai_review=bool(active_llm and ai_review),
                          ai_recheck_pass=bool(active_llm and ai_recheck_pass),
                          ai_advice=bool(active_llm and ai_advice),
-                         skip_map=skip_map if active_llm else None)
+                         skip_map=skip_map if active_llm else None,
+                         batch=batch)
     summary = summarize(findings)
+    _batch_cfg = batch_mod.BatchConfig.from_any(batch, llm=llm)
+    _doc_chars = batch_mod.doc_text_chars(doc)
+    _batch_used = bool(active_llm and _batch_cfg.enabled and _doc_chars >= int(_batch_cfg.char_threshold))
     ai_stat = {
         "reviewed": sum(1 for f in findings if getattr(f, "ai_reviewed", False)),
         "overturned": sum(1 for f in findings if getattr(f, "ai_overturned", False)),
@@ -126,8 +174,19 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
         meta["ai_skipped"] = f"{ai_stat['skipped']} 条（AI 判定产品形态/险种不适用，已计入“不适用”）"
     if meta_extra:
         meta.update(meta_extra)
+    if packs_filtered:
+        # 适用要点包 / 版本按过滤后的实际包重写（与 app、CLI 的 meta 格式一致：顿号分隔中文标签 / 版本号）
+        pmap = {p["file"]: p for p in list_packs()}
+        used_files = [f for f in (kept_files or []) if f]
+        if used_files and all(f in pmap for f in used_files):
+            meta["packs"] = "、".join(str(pmap[f].get("label") or f) for f in used_files)
+            meta["version"] = "、".join(str(pmap[f].get("version") or "") for f in used_files)
+        meta["packs_dropped"] = "；".join(
+            f"{d['label']}（{d['file']}）——{d['reason']}" for d in packs_filtered)
     md = report_mod.to_markdown(doc, findings, summary, meta)
     csv_bytes = report_mod.to_csv_bytes(findings, meta)
+    docx_bytes = report_mod.to_docx(doc, findings, summary, meta)
+    names = report_mod.export_names(name or os.path.basename(path))
     return {
         "name": name or os.path.basename(path),
         "path": path,
@@ -139,10 +198,16 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
         "meta": meta,
         "md": md,
         "csv": csv_bytes,
+        "docx": docx_bytes,
+        "names": names,
         "elapsed": round(time.time() - t0, 2),
         "llm_error": getattr(llm, "last_error", None) if llm else None,
         "used_llm": active_llm,
         "ai_stats": ai_stat,
+        "batch_used": _batch_used,
+        "doc_chars": _doc_chars,
+        "packs_filtered": packs_filtered,
+        "content_info": content_info,
     }
 
 

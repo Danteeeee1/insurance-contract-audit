@@ -39,3 +39,14 @@ llm:
 ocr:
   dpi: 220                    # 扫描件渲染分辨率，越高越准、越慢
   force: false                # true = 强制对字层 PDF 也走 OCR（用于字层乱码的文件）
+
+# T3 长文档上下文预算（仅正文去空白字符数 ≥ char_threshold 时启用；低于阈值完全走旧检索路径）
+batch:
+  enabled: true
+  char_threshold: 25000       # S4-01 约 1.7 万字、S4-02/S4-06 低于阈值 → 不触发
+  top_k: 8                    # 每要点按 title/正文词面评分召回条款数
+  neighbor: 1                 # 命中的 Top-K 条款并入前后各 1 条邻居
+  max_clauses: 25             # 单次上下文条款数上限
+  max_chars: 12000            # 单次上下文默认字符上限（长文档下还会被 prompt_ratio 收紧）
+  prompt_ratio: 0.8           # 单次 prompt 估算 ≤ max_ctx × prompt_ratio（1 字符按 1 token 保守估算）
+  max_ctx: 0                  # 0 = 取 LLM provider 的 max_ctx（可用 provider 最小值）；>0 时覆盖
