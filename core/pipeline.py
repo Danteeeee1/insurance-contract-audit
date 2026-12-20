@@ -159,21 +159,34 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
         "upgraded": sum(1 for f in findings if getattr(f, "ai_upgraded", False)),
         "advised": sum(1 for f in findings if getattr(f, "ai_advised", False)),
         "advice_adopted": sum(1 for f in findings if getattr(f, "advice_applied", False)),
+        "advice_rejected": sum(1 for f in findings if getattr(f, "advice_rejected", False)),
         "skipped": sum(1 for f in findings if f.cid in skip_map and f.status == ST_NA),
+        "red_pending": sum(1 for f in findings if getattr(f, "llm_red_pending", False)),
+        "suppressed": sum(1 for f in findings if getattr(f, "llm_suppressed", False)),
     }
     meta: Dict[str, str] = {"use_llm": "是" if active_llm else "否"}
-    if ai_stat["reviewed"]:
-        meta["ai_review"] = f"复核 {ai_stat['reviewed']} 条，改判 {ai_stat['overturned']} 条（误报降级）"
+    if ai_stat["reviewed"] or ai_stat["red_pending"] or ai_stat["suppressed"]:
+        _rv = f"复核 {ai_stat['reviewed']} 条，改判 {ai_stat['overturned']} 条（误报降级）"
+        if ai_stat["red_pending"]:
+            _rv += f"；红线风险 AI 初判转人工确认 {ai_stat['red_pending']} 条（AI 不单独定红线）"
+        if ai_stat["suppressed"]:
+            _rv += f"；过报敏感要点转人工确认 {ai_stat['suppressed']} 条"
+        meta["ai_review"] = _rv
     if ai_stat["upgraded"]:
         meta["ai_recheck_pass"] = (f"AI 反查通过项：升级 {ai_stat['upgraded']} 条（漏报反查；"
                                    "高等级改判为不合规，红线项转需人工确认）")
     if ai_stat["advised"]:
-        meta["ai_advice"] = (f"AI 预审需人工确认项：建议 {ai_stat['advised']} 条"
-                             + (f"，已采纳 {ai_stat['advice_adopted']} 条" if ai_stat["advice_adopted"] else "（待人工采纳/驳回）"))
+        _pending = max(0, ai_stat["advised"] - ai_stat["advice_adopted"] - ai_stat["advice_rejected"])
+        meta["ai_advice"] = (f"AI 预审需人工确认项：建议 {ai_stat['advised']} 条，已采纳 {ai_stat['advice_adopted']} 条"
+                             + (f"、已驳回 {ai_stat['advice_rejected']} 条" if ai_stat["advice_rejected"] else "")
+                             + (f"、待人工评估 {_pending} 条" if _pending else ""))
     if ai_stat["skipped"]:
         meta["ai_skipped"] = f"{ai_stat['skipped']} 条（AI 判定产品形态/险种不适用，已计入“不适用”）"
     if meta_extra:
         meta.update(meta_extra)
+    _vh = report_mod.version_hint(doc, meta)
+    if _vh:
+        meta["version_hint"] = _vh
     if packs_filtered:
         # 适用要点包 / 版本按过滤后的实际包重写（与 app、CLI 的 meta 格式一致：顿号分隔中文标签 / 版本号）
         pmap = {p["file"]: p for p in list_packs()}

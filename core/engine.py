@@ -222,6 +222,10 @@ class Finding:
     ai_advised: bool = False    # 需人工确认项已生成 AI 预审建议（尚未采纳）
     ai_advice: Dict = field(default_factory=dict)  # {suggested_status, confidence, quote, reason, evidence}
     advice_applied: bool = False  # 界面已采纳 AI 预审建议
+    advice_rejected: bool = False  # 界面已驳回 AI 预审建议
+    llm_red_pending: bool = False  # 红线 + AI 初判不合规：已降级为需人工确认（不得直接计红线不合规）
+    llm_suppressed: bool = False   # 过报敏感要点 + AI 不合规：按口径转需人工确认
+    scope_gated: str = ""          # 范围门控标记（如 material=材料分册口径），用于跳过后置模型复核/定位
 
     @property
     def is_problem(self) -> bool:
@@ -321,6 +325,39 @@ def _infer_doc_types(doc) -> Optional[Tuple[str, set]]:
     return dom, tags
 
 
+def _material_gate(cp: dict, params: dict, ctx: Context) -> Tuple[bool, str, str]:
+    """材料分册门控：仅提供单一分册（领用合约/分期细则）时，申请材料类要素不计疑似缺失。
+
+    返回 (是否门控, 转换后的状态, 说明)。配置在 params.material_gate：
+      doc_kinds      文档正文/文件名出现即认定为该类单一分册
+      exclude_docs   文件名或开头名称区出现即视为完整材料包/章程，不门控
+      missing_materials  缺少的通常承载材料（写入说明）
+      status         转换后的结论（默认 需人工确认）
+    """
+    gate = params.get("material_gate") or {}
+    if not isinstance(gate, dict):
+        return False, "", ""
+    kinds = [norm(str(x)) for x in (gate.get("doc_kinds") or []) if str(x).strip()]
+    excls = [norm(str(x)) for x in (gate.get("exclude_docs") or []) if str(x).strip()]
+    if not kinds:
+        return False, "", ""
+    fname = norm(os.path.basename(getattr(ctx.doc, "filename", "") or ""))
+    head = ctx.full[:220]
+    if any(x and x in fname for x in excls):
+        return False, "", ""
+    hit = next((k for k in kinds if k and (k in fname or k in head)), "")
+    if not hit:
+        return False, "", ""
+    want = str(gate.get("status") or ST_REVIEW).strip()
+    if want not in (ST_REVIEW, ST_NA, ST_PASS):
+        want = ST_REVIEW
+    miss = str(gate.get("missing_materials") or "申请表、信用卡章程、重要提示、收费价目表（费率表）").strip()
+    note = str(gate.get("note") or (
+        f"该要点所核要素分布于信用卡申请材料分册（{miss}）；本次仅提供单一分册（{hit}），"
+        f"未见完整申请材料，无法据此认定缺失，按材料分册口径转{('不适用' if want == ST_NA else '需人工确认')}；请补充材料核对。"))
+    return True, want, note
+
+
 def _checkpoint_applicability(cp: dict, ctx: "Context") -> Tuple[bool, str]:
     """按要点 applies_to 与文档类型标签判断本要点是否适用；无法判定类型时不过滤。"""
     if not ctx.doc_tags:
@@ -367,6 +404,15 @@ class Context:
         # 逐行规范文本直接首尾相接（不留换行）：PDF 常在词中间折行（如“保险金/额”），
         # 留换行会导致关键词类要点漏检。
         body_text = "\n".join(l.text for l in self.lines)
+        self.full = ""
+        self._full_spans: List[Tuple[int, int, object]] = []
+        self._full_pos = 0
+        for _ln in self.lines:
+            _t = norm(_ln.text)
+            if not _t:
+                continue
+            self._full_spans.append((self._full_pos, self._full_pos + len(_t), _ln))
+            self._full_pos += len(_t)
         self.full = "".join(norm(l.text) for l in self.lines)
         self.full_raw = body_text
         # 预建宽松索引，供多线程并行调用 anchor_quote 时只读访问
@@ -531,6 +577,35 @@ class Context:
             "clause": c.label if c else "",
             "text": line.text,
             "bbox": [round(float(v), 1) for v in line.bbox],
+            "related": bool(related),
+        }
+
+    def range_anchor(self, start: int, end: int, related: bool = False, max_chars: int = 300) -> Optional[dict]:
+        """把 ctx.full 的规范化区间 [start, end) 映射回原文行并生成证据（PDF 合并同页行框；DOCX 取首段）。"""
+        cov = [(a, b, ln) for (a, b, ln) in self._full_spans if b > start and a < end]
+        if not cov:
+            return None
+        text = "".join(str(ln.text or "").strip() for _, _, ln in cov)[:max_chars]
+        if self.is_docx:
+            first = cov[0][2]
+            if getattr(first, "para_idx", None) is None:
+                return None
+            ev = self._docx_ev(first, related=related)
+            ev["text"] = text or ev.get("text", "")
+            return ev
+        page = cov[0][2].page
+        grp = [ln for _, _, ln in cov if ln.page == page]
+        if not grp:
+            return None
+        r = fitz.Rect(grp[0].bbox)
+        for ln in grp[1:]:
+            r |= fitz.Rect(ln.bbox)
+        c = self.clause_for_line(grp[0])
+        return {
+            "page": page,
+            "clause": c.label if c else "",
+            "text": text,
+            "bbox": [round(float(v), 1) for v in (r.x0, r.y0, r.x1, r.y1)],
             "related": bool(related),
         }
 
@@ -843,6 +918,12 @@ def _anchor_keywords(cp: dict) -> List[str]:
         v = params.get(key)
         if isinstance(v, (list, tuple)):
             out.extend(str(x) for x in v)
+    # 相关条款兜底关键词（未检出必要内容时，用这些语义近邻词定位最相关条款作为人工核对锚点）
+    rk = params.get("related_keywords")
+    if isinstance(rk, str):
+        out.append(rk)
+    elif isinstance(rk, (list, tuple)):
+        out.extend(str(x) for x in rk)
     out.extend(_auto_keywords(cp))
     return out
 
@@ -933,6 +1014,10 @@ def evaluate(cp: dict, ctx: Context) -> Finding:
             _eval_highlight(cp, params, ctx, f)
         elif method == "pair_conflict":
             _eval_pair_conflict(cp, params, ctx, f)
+        elif method == "pattern_flag":
+            _eval_pattern_flag(cp, params, ctx, f)
+        elif method == "definition_scan":
+            _eval_definition_scan(cp, params, ctx, f)
         elif method == "llm":
             _eval_llm(cp, params, ctx, f)
         else:
@@ -943,6 +1028,19 @@ def evaluate(cp: dict, ctx: Context) -> Finding:
         f.status = ST_REVIEW
         f.detail = f"审查执行异常：{type(exc).__name__}: {exc}"
         f.confidence = 0.0
+
+    # 材料分册门控：单一分册（领用合约/分期细则）不满足申请材料类要点的缺失判定条件
+    if f.status == ST_MISSING:
+        gated, gst, gnote = _material_gate(cp, params, ctx)
+        if gated:
+            orig_detail = f.detail
+            f.status = gst
+            f.detail = gnote + f"（原规则结论：疑似缺失——{orig_detail[:160]}）"
+            f.confidence = 0.45
+            f.scope_gated = "material"
+            if gst in (ST_PASS, ST_NA):
+                f.evidence = []
+                f.anchor_kind = ""
 
     # 需人工确认 / 疑似缺失 / 无锚点：用关键词检索找最相关条款先占位（模型复核随后替换）
     if f.status in (ST_FAIL, ST_MISSING, ST_REVIEW) and not _has_bbox(f):
@@ -1022,6 +1120,29 @@ def _eval_numeric(cp, params, ctx: Context, f: Finding):
         if found:
             break
     if not found:
+        # 口径治理：法定默认不重述（未约定即适用法定→通过）；无该项约定（如不设等待期）→通过；
+        # 条款提及但未检出明确数值→需人工确认，不再直接判“疑似缺失”。
+        absent_kws = [str(x) for x in (params.get("absent_keywords") or []) if str(x).strip()]
+        absent_st = str(params.get("absent_status") or "").strip()
+        if absent_kws:
+            hit_kw = any(ctx.positive(k) or norm(k) in ctx.full for k in absent_kws)
+            if not hit_kw:
+                st = absent_st if absent_st in (ST_PASS, ST_REVIEW, ST_NA, ST_MISSING) else ST_PASS
+                f.status = st
+                f.detail = params.get("absent_detail") or "条款未约定该事项（含不设该期限等更有利安排），不构成违规。"
+                f.confidence = 0.8 if st == ST_PASS else 0.55
+                return
+            f.status = ST_REVIEW
+            f.detail = params.get("unparsed_detail") or (
+                "条款提及该事项但未检出明确数值/天数，请人工确认其具体约定及是否满足法定上限。")
+            f.confidence = 0.5
+            return
+        if absent_st == ST_PASS:
+            f.status = ST_PASS
+            f.detail = params.get("absent_detail") or (
+                "条款未另行约定该事项，适用法定规则（未约定不构成对投保人不利，不计为疑似缺失）。")
+            f.confidence = 0.78
+            return
         f.status = ST_MISSING
         f.detail = "全文未检出该要点所需的明确数值约定，请人工确认是否以其他表述方式约定（如按年、按月折算计）。"
         f.confidence = 0.55
@@ -1082,6 +1203,22 @@ def _eval_keyword_present(cp, params, ctx: Context, f: Finding):
     present = [k for k in keywords if _keyword_found(ctx, k)]
     missing = [k for k in keywords if k not in present]
     satisfied = (len(present) == len(keywords)) if mode == "all" else bool(present)
+    hit_status = str(params.get("hit_status") or "").strip()
+    if satisfied and hit_status in (ST_REVIEW, ST_FAIL, ST_NA):
+        # 命中即转人工复核/提示（如“凭密码交易视为本人”等需结合场景判断的表述）
+        f.status = hit_status
+        f.detail = str(params.get("hit_detail") or params.get("missing_detail") or "") or (
+            "命中需人工核对的表述：" + "、".join(present) + "。")
+        for k in present[:2]:
+            for variant in str(k).split("|"):
+                hits = ctx.find_positive_lines(variant.strip(), limit=1)
+                if hits:
+                    f.evidence.extend(hits)
+                    break
+        if f.evidence:
+            f.anchor_kind = "related" if hit_status == ST_REVIEW else "direct"
+        f.confidence = 0.6
+        return
     if satisfied:
         f.status = ST_PASS
         f.detail = "已覆盖：" + "、".join(present) + "。"
@@ -1094,10 +1231,18 @@ def _eval_keyword_present(cp, params, ctx: Context, f: Finding):
         f.anchor_kind = "direct" if f.evidence else ""
         f.confidence = 0.9
     else:
-        # 未命中时可声明为“需人工确认”（如条款正文通常不含的投保人声明）
+        # 未命中时可声明为“通过（适用法定默认）”或“需人工确认”（如条款正文通常不含的投保人声明）
         want = str(params.get("missing_status") or "").strip()
+        if want == ST_PASS:
+            f.status = ST_PASS
+            f.detail = str(params.get("missing_detail") or params.get("missing_note") or "") or (
+                "条款未重复约定该事项，适用法定规则，不计为条款缺失。")
+            f.confidence = 0.78
+            f.anchor_kind = ""
+            return
         f.status = want if want in (ST_MISSING, ST_REVIEW, ST_NA) else ST_MISSING
-        base = "未检出必要内容：" + "、".join(missing) + "。"
+        base = ("未检出必要内容：" + "、".join(missing) + "。") if f.status == ST_MISSING else (
+            "条款正文未检出：" + "、".join(missing) + "。")
         note = str(params.get("missing_detail") or params.get("missing_note") or "").strip()
         f.detail = base + ((" " + note) if note else "")
         f.confidence = 0.6 if f.status == ST_REVIEW else 0.7
@@ -1323,6 +1468,185 @@ def _eval_pair_conflict(cp, params, ctx: Context, f: Finding):
         f.confidence = 0.85
 
 
+def _eval_pattern_flag(cp, params, ctx: Context, f: Finding):
+    """邻近共现规则：anchor 词附近 window 字内出现 flag_patterns 正则 → 命中并转人工确认/不合规。
+
+    用于“等待期内出险 → 同时约定合同终止/仅退现金价值”这类必须同段共现才成立的判断，
+    避免全篇分别出现即误命中。params：anchor[]（支持 | 同义）、flag_patterns[]、window、hit_status、hit_detail、miss_detail。
+    """
+    anchors = [str(x) for x in (params.get("anchor") or []) if str(x).strip()]
+    pats = [str(x) for x in (params.get("flag_patterns") or []) if str(x).strip()]
+    if not anchors or not pats:
+        f.status = ST_REVIEW
+        f.detail = "pattern_flag 缺少 anchor / flag_patterns 配置。"
+        f.confidence = 0.0
+        return
+    window = max(20, int(params.get("window") or 220))
+    hit_st = str(params.get("hit_status") or ST_REVIEW).strip()
+    if hit_st not in (ST_REVIEW, ST_FAIL):
+        hit_st = ST_REVIEW
+    flags = []
+    for p in pats:
+        try:
+            flags.append(re.compile(p))
+        except re.error:
+            continue
+    full = ctx.full
+    found: List[Tuple[int, int, str, str]] = []  # (norm_start, norm_end, snippet, match)
+    for a in anchors:
+        for av in a.split("|"):
+            avn = norm(av)
+            if len(avn) < 2:
+                continue
+            start = 0
+            while True:
+                i = full.find(avn, start)
+                if i < 0:
+                    break
+                a0, a1 = max(0, i - window), min(len(full), i + len(avn) + window)
+                seg = full[a0:a1]
+                for rg in flags:
+                    m = rg.search(seg)
+                    if not m:
+                        continue
+                    g0, g1 = a0 + m.start(), a0 + m.end()
+                    s0, s1 = min(i, g0), max(i + len(avn), g1)
+                    if any(abs(s0 - x[0]) < 160 and abs(s1 - x[1]) < 160 for x in found):
+                        continue
+                    lo = max(a0, min(i, g0) - 30)
+                    hi = min(a1, max(i + len(avn), g1) + 30)
+                    found.append((s0, s1, full[lo:hi], m.group(0)))
+                    break
+                start = i + max(1, len(avn))
+                if len(found) >= 6:
+                    break
+            if len(found) >= 6:
+                break
+        if len(found) >= 6:
+            break
+    if not found:
+        f.status = ST_PASS
+        f.detail = str(params.get("miss_detail") or "未检出该共现条款组合。")
+        f.confidence = 0.75
+        return
+    ev = []
+    for s0, s1, _snip, _mt in found[:3]:
+        e = ctx.range_anchor(s0, s1, related=(hit_st == ST_REVIEW), max_chars=280)
+        if e:
+            ev.append(e)
+    f.status = hit_st
+    f.detail = str(params.get("hit_detail") or "检出需人工核对的共现约定，请结合具体情形判断。") + (
+        "（命中原文：" + "；".join(f"“…{x[2].strip()[:70]}…”" for x in found[:2]) + "）")
+    f.evidence = ev[:3]
+    f.anchor_kind = "related" if hit_st == ST_REVIEW else "direct"
+    f.confidence = 0.55 if hit_st == ST_REVIEW else 0.75
+
+
+_DEF_MARKER_RE = re.compile(r"须(?:满足|同时符合)下列(?:全部|至少一项|至少两项|一项|两项)?条件")
+_DEF_STRONG_RE = re.compile(r"ICD[-\s]?10|世界卫生组织[^。；]{0,30}分类|疾病和有关健康问题的国际统计分类")
+_DEF_TIME_RE = re.compile(r"(?:持续|至少|满|达)\s*(?:至少)?\s*(?:180|90)\s*天")
+_DEF_TIME_STRICT_RE = re.compile(r"持续至少\s*(?:180|90)\s*天")
+_DEF_ATLEAST_RE = re.compile(r"至少一项|至少两项")
+_DEF_HOSP_RE = re.compile(r"本公司认可的(?:医院|医疗机构)|本公司认可医院")
+_DEF_NEG_RE = re.compile(r"不在保障范围内")
+_DEF_CONGENITAL_RE = re.compile(r"先天性畸形|染色体异常|遗传性疾病")
+
+
+def _eval_definition_scan(cp, params, ctx: Context, f: Finding):
+    """重疾/疾病定义限定条件扫描：找出定义中可能实质缩小保障范围的附加条件并检查显著标识。
+
+    扫描口径（可被 params 覆盖）：
+      - “须满足下列(全部/至少一项)条件”类限定 + 期限（持续至少 180/90 天）/认可医院/不在保障范围 等；
+      - ICD-10、世界卫生组织分类、国际统计分类 等外部分类标准 + 先天/遗传类定义。
+    命中不直接判违规：返回“需人工确认”，并给出限定片段、加粗/底纹占比与依据。
+    """
+    try:
+        marker = re.compile(str(params.get("marker_regex") or _DEF_MARKER_RE.pattern))
+    except re.error:
+        marker = _DEF_MARKER_RE
+    try:
+        strong = re.compile(str(params.get("strong_regex") or _DEF_STRONG_RE.pattern))
+    except re.error:
+        strong = _DEF_STRONG_RE
+    full = ctx.full
+    if len(full) < 60:
+        f.status = ST_REVIEW
+        f.detail = "文本过短，无法扫描疾病定义。"
+        f.confidence = 0.3
+        return
+    positions: List[int] = [m.start() for m in marker.finditer(full)]
+    positions += [m.start() for m in strong.finditer(full)]
+    scored: List[Tuple[int, int]] = []
+    for p in positions:
+        a0, a1 = max(0, p - 280), min(len(full), p + 340)
+        seg = full[a0:a1]
+        sc = 0
+        if marker.search(seg):
+            sc += 2
+        if _DEF_ATLEAST_RE.search(seg):
+            sc += 1
+        # ICD-10/WHO 分类本身是 2020 规范恶性肿瘤等标准定义的通行写法，仅在先天/遗传类语境下作为缩小保障的强信号
+        if strong.search(seg) and _DEF_CONGENITAL_RE.search(seg):
+            sc += 4
+        if _DEF_TIME_STRICT_RE.search(seg):
+            sc += 2
+        elif _DEF_TIME_RE.search(seg):
+            sc += 1
+        if _DEF_HOSP_RE.search(seg):
+            sc += 1
+        if _DEF_NEG_RE.search(seg):
+            sc += 1
+        if _DEF_CONGENITAL_RE.search(seg):
+            sc += 1
+        if re.search(r"出生时就具有|依照.{0,24}确定", seg):
+            sc += 1
+        if sc >= 3:
+            scored.append((sc, p))
+    if not scored:
+        f.status = ST_PASS
+        f.detail = "未检出带附加限定条件的疾病定义（如“须满足下列至少一项条件”+期限/认可医院、ICD-10 分类等）。"
+        f.confidence = 0.72
+        return
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    chosen: List[Tuple[int, int]] = []
+    for sc, p in scored:
+        if all(abs(p - q) > 360 for _, q in chosen):
+            chosen.append((sc, p))
+    best_score, best_p = chosen[0]
+    s0, s1 = max(0, best_p - 280), min(len(full), best_p + 340)
+    cov = [(a, b, ln) for (a, b, ln) in ctx._full_spans if b > s0 and a < s1]
+    known = [ln for _, _, ln in cov if getattr(ln, "bold", None) is not None]
+    tot = sum(len(norm(ln.text)) for ln in known)
+    bch = sum(len(norm(ln.text)) for ln in known if getattr(ln, "bold", None))
+    ratio = (bch / tot) if tot else None
+    shaded = any(bool(getattr(ln, "shaded", None)) for _, _, ln in cov)
+    if ratio is None:
+        hl_txt = "该段无字体/加粗信息（可能为扫描件），无法判断是否显著标识"
+    elif ratio >= 0.5 or shaded:
+        hl_txt = f"该段加粗占比 {ratio * 100:.0f}%{'、存在底纹' if shaded else ''}，已有一定显著标识"
+    else:
+        hl_txt = f"该段加粗占比 {ratio * 100:.0f}%{'、无底纹' if not shaded else ''}（限定条件文字未被单独加粗突出）"
+    snip = full[max(0, best_p - 90): min(len(full), best_p + 160)]
+    evs: List[dict] = []
+    repr_txt: List[str] = []
+    for _sc, _p in chosen[:3]:
+        _e = ctx.range_anchor(max(0, _p - 280), min(len(full), _p + 340), related=True, max_chars=260)
+        if _e:
+            evs.append(_e)
+            repr_txt.append(f"第{_e['page']}页「{(_e.get('text') or '')[:50]}…」")
+    f.status = ST_REVIEW
+    f.evidence = evs[:3]
+    f.anchor_kind = "related" if evs else ""
+    f.detail = (
+        f"疾病定义扫描：共检出 {len(chosen)} 处带附加限定条件的病种释义（最高分 {best_score}，"
+        f"如“须满足下列…条件”+期限/认可医院、ICD-10/WHO 分类等），可能实质缩小保障范围而属免除或减轻保险人责任的条款；"
+        f"最典型片段：“{snip}…”。代表候选：" + "；".join(repr_txt) + f"。{hl_txt}。"
+        f"请人工对照《重大疾病保险的疾病定义使用规范（2020年修订版）》通行定义与投保提示/说明留痕，"
+        f"判断该限定是否超出通行标准、是否已显著提示并明确说明。"
+    )
+    f.confidence = 0.55 if (ratio is None or ratio < 0.5) else 0.45
+
+
 def _eval_llm(cp, params, ctx: Context, f: Finding):
     if not (ctx.use_llm and ctx.llm and ctx.llm.enabled):
         f.status = ST_REVIEW
@@ -1349,8 +1673,23 @@ def _eval_llm(cp, params, ctx: Context, f: Finding):
     ai_sug = str(result.get("suggestion", "")).strip()
 
     if verdict.startswith("不合规"):
-        f.status = ST_FAIL
-        f.confidence = 0.78
+        if f.level == "红线":
+            # 红线风险不得由大模型单独定级：先降为“需人工确认”（仍保留红线等级与引文/依据），人工确认后方可计红线不合规
+            f.status = ST_REVIEW
+            f.confidence = 0.55
+            f.llm_red_pending = True
+            f.detail = ("【红线风险·AI 初判，需人工确认】" + f.detail +
+                        "（红线等级须人工复核并确认引文/依据后方可计入“红线不合规”；AI 不得单独定红线不合规。）")
+        elif f.cid in _LLM_REVIEW_ONLY_CIDS:
+            # 过报敏感要点：LLM 判不合规不直接生效，转需人工确认并保留引文
+            f.status = ST_REVIEW
+            f.confidence = 0.5
+            f.llm_suppressed = True
+            f.detail = ("【AI 初判不合规·过报敏感要点，按口径转需人工确认】" + f.detail +
+                        "（该要点属语义判断易过报类型，须人工核对具体不合理要件与提示说明留痕，不直接判不合规。）")
+        else:
+            f.status = ST_FAIL
+            f.confidence = 0.78
     elif verdict.startswith("合规"):
         f.status = ST_PASS
         f.confidence = 0.72
@@ -1468,7 +1807,10 @@ def _llm_post(ctx: Context, kind: str, cp: dict, f: Finding) -> None:
 
 
 # --------------------------------------------------------------------- AI 复核规则结论（可选项）
-_RULE_METHODS = ("numeric", "keyword_present", "keyword_absent", "highlight", "pair_conflict")
+_RULE_METHODS = ("numeric", "keyword_present", "keyword_absent", "highlight", "pair_conflict",
+                 "pattern_flag", "definition_scan")
+# 过报敏感要点：大模型判“不合规”不直接生效，按口径转“需人工确认”（须具体不合理要件+提示说明留痕）
+_LLM_REVIEW_ONLY_CIDS = {"PROP-011", "GEN-010", "CI-003"}
 
 _AI_REVIEW_SYSTEM = (
     "你是保险合同与银行合同条款合规审查的复核专家。规则引擎已给出若干“不合规/疑似缺失”的初审结论，"
@@ -1985,10 +2327,16 @@ def run_audit(doc: Document, clauses: List[Clause], checkpoints: List[dict],
         for f in findings:
             if f.status not in (ST_MISSING, ST_REVIEW):
                 continue
+            if getattr(f, "scope_gated", ""):
+                continue  # 材料分册门控项：无需再让模型复核/定位
             cp = cp_by_id.get(f.cid) or {}
             m = cp.get("method") or ""
             if m == "llm":
                 # 模型判定需人工确认但没给出可定位的引文：再让模型单独定位一次相关条款
+                if not _has_bbox(f) and not f.llm_red_pending and not f.llm_suppressed:
+                    jobs.append(("anchor", cp, f))
+            elif m in ("definition_scan", "pattern_flag"):
+                # 规则已给出相关条款锚点；仅在完全无锚点时尝试模型定位
                 if not _has_bbox(f):
                     jobs.append(("anchor", cp, f))
             elif not _has_direct(f):

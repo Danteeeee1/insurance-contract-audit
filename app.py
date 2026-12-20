@@ -205,11 +205,15 @@ def _refresh_result(r: dict) -> None:
     ai_st = r.setdefault("ai_stats", {})
     adv_n = sum(1 for f in findings if getattr(f, "ai_advised", False))
     adv_ok = sum(1 for f in findings if getattr(f, "advice_applied", False))
+    adv_rj = sum(1 for f in findings if getattr(f, "advice_rejected", False))
     ai_st["advised"] = adv_n
     ai_st["advice_adopted"] = adv_ok
+    ai_st["advice_rejected"] = adv_rj
     if adv_n:
+        _pending = max(0, adv_n - adv_ok - adv_rj)
         meta["ai_advice"] = (f"AI 预审需人工确认项：建议 {adv_n} 条，已采纳 {adv_ok} 条"
-                             if adv_ok else f"AI 预审需人工确认项：建议 {adv_n} 条（待人工采纳/驳回）")
+                             + (f"、已驳回 {adv_rj} 条" if adv_rj else "")
+                             + (f"、待人工评估 {_pending} 条" if _pending else ""))
     r["meta"] = meta
     r["md"] = report_mod.to_markdown(r["doc"], findings, r["summary"], meta)
     r["csv"] = report_mod.to_csv_bytes(findings, meta)
@@ -408,11 +412,11 @@ with st.sidebar:
         annotate_on = st.checkbox("输出批注版（原件不动，另存副本）", value=True,
                                   help="在原件副本上逐条框选命中条款 + 页边便签（含结论/依据/修改建议），"
                                        "文首置顶「预审批注摘要」页；可用阅读器「注释」面板逐条采纳或删除。")
-        annotate_review = st.checkbox("同时批注「需人工确认」项", value=False, disabled=not annotate_on,
-                                      help="默认只框选“不合规 + 疑似缺失”（需人工确认仍写入摘要清单）；"
-                                           "勾选后一并框出（含相关条款锚点）。")
+        annotate_review = st.checkbox("同时批注「需人工确认」项", value=True, disabled=not annotate_on,
+                                      help="默认同时框选“不合规 + 疑似缺失 + 需人工确认”（需人工确认框相关条款并注明供人工核对）；"
+                                           "取消勾选后仅框选不合规、疑似缺失（需人工确认仍写入摘要清单）。")
         annotate_all = st.checkbox("连「通过」项也批注", value=False, disabled=not annotate_on,
-                                   help="默认只批注不合规、疑似缺失；一般无需勾选。")
+                                   help="默认已批注不合规、疑似缺失、需人工确认；一般无需勾选。")
     else:
         force_ocr, dpi = False, 220
         st.markdown("### Word 文档解析（DOCX 通道）")
@@ -421,11 +425,11 @@ with st.sidebar:
         annotate_on = st.checkbox("输出批注版 DOCX（原件不动，另存副本）", value=True, key="annot_docx_on",
                                   help="在原件副本上用 Word 批注写回：固定四行（【等级·要点编号】/结论/依据/建议），"
                                        "锚定到命中句子；python-docx 1.2 标准批注，Word/WPS 侧边栏可见。")
-        annotate_review = st.checkbox("同时批注「需人工确认」项", value=False, disabled=not annotate_on,
+        annotate_review = st.checkbox("同时批注「需人工确认」项", value=True, disabled=not annotate_on,
                                       key="annot_docx_review",
-                                      help="默认只批注“不合规 + 疑似缺失”；勾选后一并批注需人工确认项。")
+                                      help="默认同时批注“不合规 + 疑似缺失 + 需人工确认”；取消勾选后仅批注不合规、疑似缺失。")
         annotate_all = st.checkbox("连「通过」项也批注", value=False, disabled=not annotate_on,
-                                   key="annot_docx_all", help="默认只批注问题项；一般无需勾选。")
+                                   key="annot_docx_all", help="默认已批注问题项与需人工确认；一般无需勾选。")
 
     st.markdown("---")
     st.markdown("### 大模型（可选）")
@@ -903,7 +907,12 @@ with tab_run:
         if ai_st.get("upgraded"):
             ai_parts.append(f'AI 反查通过项：升级 {ai_st["upgraded"]} 条')
         if ai_st.get("advised"):
-            ai_parts.append(f'AI 预审人工项：建议 {ai_st["advised"]} 条（已采纳 {ai_st.get("advice_adopted", 0)} 条）')
+            ai_parts.append(f'AI 预审人工项：建议 {ai_st["advised"]} 条（已采纳 {ai_st.get("advice_adopted", 0)} 条'
+                            + (f'、已驳回 {ai_st["advice_rejected"]} 条' if ai_st.get("advice_rejected") else '') + '）')
+        if ai_st.get("red_pending"):
+            ai_parts.append(f'红线风险 AI 初判转人工确认 {ai_st["red_pending"]} 条')
+        if ai_st.get("suppressed"):
+            ai_parts.append(f'过报敏感要点转人工确认 {ai_st["suppressed"]} 条')
         if ai_st.get("skipped"):
             ai_parts.append(f'AI 判不适用 {ai_st["skipped"]} 条')
         if r.get("batch_used"):
@@ -922,6 +931,10 @@ with tab_run:
                 "按文件内容过滤要点包（已从本次审查剔除，不参与结论）："
                 + "；".join(f"{d.get('label', d.get('file'))}（{d.get('file')}）——{d.get('reason')}" for d in _pf)
             )
+        _vh = (r.get("meta") or {}).get("version_hint") or ""
+        if _vh:
+            st.caption(f"版本提示：{_vh}")
+        st.caption("审查范围：仅所提供条款/合同正文文本；未包含特别约定、批单、投保单、保单附页等补充材料（如有请一并提供，可能改变结论）。")
         for note in rt.get("notes") or []:
             st.caption("识别说明：" + note)
         skip_items = rt.get("skip_items") or []
@@ -1080,6 +1093,8 @@ with tab_run:
                             if b_no.button("驳回建议", key=f"adv_no_{r['name']}_{f.cid}",
                                            use_container_width=True):
                                 r.setdefault("advice_rejected", set()).add(f.cid)
+                                f.advice_rejected = True
+                                _refresh_result(r)
                                 st.rerun()
                     else:
                         st.caption(f"AI 预审：仍建议人工确认（置信度 {float(adv.get('confidence', 0)):.2f}）"
@@ -1284,9 +1299,11 @@ with tab_about:
 | --- | --- | --- |
 | `numeric` | 数值型硬指标（等待期、犹豫期、宽限期天数）；支持中文数字归一（九十日→90 日）并按原文回指 | 否 |
 | `keyword_absent` | 违规表述（最终解释权、保证收益、单方变更） | 否 |
-| `keyword_present` | 必备要素（免责章、现金价值、争议处理）；GEN-006 未检出声明转人工确认 | 否 |
+| `keyword_present` | 必备要素（免责章、现金价值、争议处理）；GEN-006 未检出声明转人工确认；支持 `hit_status`（命中即转人工复核，如 BCC-021/BGEN-031/ACC-013）与 `missing_status`（未命中转通过或人工） | 否 |
 | `highlight` | 免责条款显著提示：加粗/底纹为主；字体族、字号、居中排版有区别但非加粗 → 需人工确认；跨包同框去重 | 否 |
 | `pair_conflict` | 互斥表述组合（短期产品 + 保证续保；含保证续保的长期医疗险豁免） | 否 |
+| `pattern_flag` | 邻近共现规则（等待期内出险→合同终止/仅退现金价值等，须在锚词窗口内命中） | 否 |
+| `definition_scan` | 重疾疾病定义限定条件扫描（“须满足下列至少一项”+期限/认可医院、ICD-10 先天/遗传类）并检查加粗/底纹显著标识 → 需人工确认 | 否 |
 | `llm` | 语义类（定义一致性、模糊表述、责任范围冲突） | 是（可关） |
 
 开启「AI 参与选包」「AI 复核规则结论」「AI 通过项反查」「AI 预审人工项」后，模型分别参与**选包/适用性判断**、**规则结论复核（降误报）**、**通过项反查（降漏报）**与**人工确认项建议（只建议不自动生效）**。规则侧同时按 `applies_to` 做运行时适用性过滤（分红/万能/投连、财产险/责任险、保证续保/驾乘豁免、通用类银行合同不套业务包、非贷款合同不查年化利率等），并支持中文数字、字体/居中显著提示与跨包去重——这些判断离线也生效，不依赖模型。
@@ -1298,12 +1315,13 @@ with tab_about:
 4. AI 选包/复核/反查/预审的结论全部经过引文回验（numeric 另做数值回验）；模型不可用、超时或输出不合法时自动退回规则结果，不阻断离线流程。AI 调整选包须人工确认；AI 改判保留原规则结论供追溯；通过项反查的红线项只转需人工确认；AI 预审建议须人工采纳才改判。
 5. 条款外的销售行为（录音、微信、宣传页）不在本版范围，仅提供话术比对入口。
 6. 法规库中标注“条号待法务复核”的条目，正式对外前必须核对发文原文。
-7. 批注版默认只框「不合规 + 疑似缺失」；“需人工确认”在摘要清单列出，侧栏可勾选一并批注。批注入口拒绝二次批注（`_批注版`/已有注释/含摘要页），解析时也会剥离置顶摘要页。
+7. 批注版默认批注「不合规 + 疑似缺失 + 需人工确认」三档（侧栏「同时批注「需人工确认」项」默认勾选，可取消后仅在摘要清单列出）；「通过」项默认不批注（可勾选）。批注入口拒绝二次批注（`_批注版`/已有注释/含摘要页），解析时也会剥离置顶摘要页。
 8. 判例合同评估（2026-12-19）：42 条已核实误报在规则侧全部修复（离线生效）；剩余 33 条灰项需人工定性，规则要点包仍为征询稿，正式对外前须经法务评审。
 9. OCR 防卡死（2026-12-19）：OCR 会话限 4 线程并关闭线程自旋；渲染受单边 3600px / 总 12MP 上限约束（超限自动降采样并在解析说明中注明；图片按原始像素 1:1 OCR，不再被 200/220 DPI 放大）。单页识别超过 60s 或引擎初始化超过 45s 即判定挂起，跳过后续页面的 OCR 并退回文本层，结果页解析说明会写明超时页码；扫描件逐页显示 OCR 进度；类型识别与审查复用同一份已解析文档，不再二次 OCR。健康自检：`python tools/ocr_selftest.py`；可用 `IA_OCR_TIMEOUT` / `IA_OCR_INIT_TIMEOUT` / `IA_OCR_THREADS` / `IA_OCR_MAX_SIDE` / `IA_OCR_MAX_PIXELS` 调整。
-10. 第四步 T4'/T2/T3（2026-12-20）：`core/llm_router.py` 支持 OpenAI 兼容多 provider（active/fallback/tasks/compat/headers/verify）、env 优先与旧配置兼容、429/5xx/超时退避重试、401/403/404 停用转 fallback、response_format 400 自动降级、非法 JSON/截断各重试 1 次、schema+引文回验通过才写缓存、provider 并发与 180s 预算、`LLM_MOCK=1`；`tools/mock_openai_server.py`（127.0.0.1，`/__stats` `/__config` `/__reset`）与 `tools/llm_smoke.py` 配套。批注版 DOCX（`core/annotate_docx.py`）已接入管线、界面与 CLI：固定四行 Word 批注、run 边界差分、表内段落/自动编号偏移换算、未锚定项单独计数、防二次批注、`extract_comment_ranges()` 回读校验；默认只批注不合规+疑似缺失，侧栏可勾选需人工确认/通过项。长文档上下文预算（T3，`core/batch.py`）：正文 ≥25,000 字才启用，按 `max_ctx×0.8` 收紧每次 prompt（1 字符按 1 token 保守估算）；Top-K=8 + 前后各 1 条邻居条款；超长单条按关键词首/中/末开窗且锚点仍回填完整原文；S4-01/S4-02/S4-06 低于阈值走旧路径；可用 `batch.enabled=false` 或 CLI `--no-batch` 关闭。
+10. 第四步 T4'/T2/T3（2026-12-20）：`core/llm_router.py` 支持 OpenAI 兼容多 provider（active/fallback/tasks/compat/headers/verify）、env 优先与旧配置兼容、429/5xx/超时退避重试、401/403/404 停用转 fallback、response_format 400 自动降级、非法 JSON/截断各重试 1 次、schema+引文回验通过才写缓存、provider 并发与 180s 预算、`LLM_MOCK=1`；`tools/mock_openai_server.py`（127.0.0.1，`/__stats` `/__config` `/__reset`）与 `tools/llm_smoke.py` 配套。批注版 DOCX（`core/annotate_docx.py`）已接入管线、界面与 CLI：固定四行 Word 批注、run 边界差分、表内段落/自动编号偏移换算、未锚定项单独计数、防二次批注、`extract_comment_ranges()` 回读校验；默认批注不合规+疑似缺失+需人工确认，侧栏可取消需人工确认或勾选通过项。长文档上下文预算（T3，`core/batch.py`）：正文 ≥25,000 字才启用，按 `max_ctx×0.8` 收紧每次 prompt（1 字符按 1 token 保守估算）；Top-K=8 + 前后各 1 条邻居条款；超长单条按关键词首/中/末开窗且锚点仍回填完整原文；S4-01/S4-02/S4-06 低于阈值走旧路径；可用 `batch.enabled=false` 或 CLI `--no-batch` 关闭。
 11. 第四步 T5 四导出（2026-12-20）：`core/report.py::to_docx` 生成意见书 DOCX（元信息表 + 结论统计 + 风险清单 7 列表 + 需人工确认/通过/不适用 + 说明与免责 + 附录要点覆盖率与未锚定项），`export_names()` 统一四件套文件名；`core.pipeline.run_audit_file` 返回值新增 `docx`（字节流）与 `names`；界面四个导出按钮与 CLI 输出同步改用统一文件名（`<原名>_意见书.docx / _意见书.md / _台账.csv / _批注版.docx|pdf`）；批量审查单文件失败在结果区显示错误行、不中断其余文件。
 12. 按文件内容筛选要点包（2026-12-20）：`core.classify.content_pack_filter` 在审查前按文件内容逐个复核所选要点包——错域包（如银行借款合同带保险通用包 `common`）与同域但内容未体现的类型包（名称未命中且正文词频不在识别候选内）剔除并写明原因；管线 `run_audit_file(content_filter=True)`、`classify_loaded`（含 AI 选包结果）、CLI、界面手动/自动模式统一生效；`meta.packs` 按实际保留包重写，意见书 MD/DOCX 增“按内容过滤要点包”行，结果卡提示剔除原因；全部所选包均不符时报错跳过；正文无类型线索（T-08）仅校验领域；可 `content_filter=False` / `--no-content-filter` 关闭。
+13. P0/P1 精度与可信度改进（2026-12-21）：**疑似缺失口径治理**——信用卡申请材料类要点（BCC-001/002/003/004/007/018）在仅提供领用合约/分期细则单一分册时按材料分册门控转需人工确认（提示补充申请表/章程/重要提示/费率表）；GEN-014 核定 30 日、GEN-017 先予支付未约定改判通过（适用法定规则并注明）；短期一年期产品不适用长期险 CI-002/CI-007/GEN-007、纯重疾不适用 CI-009、津贴型医疗不适用 MED-005/MED-012；MED-001/CI-001 无等待期→通过、提及未写天数→需人工确认；LIFE-001/PROP-002 转需人工确认并回填相关锚点。**判例缺口覆盖**——新增 GEN-025（等待期内出险单方终止合同/仅退现金价值，pattern_flag 邻近共现）、CI-015（重疾定义附加限定条件扫描 + 加粗/底纹检查，definition_scan）、ACC-013（驾驶人/临时停放限定）、BCC-021（透支利息+违约金/分期手续费叠加综合年化可能超 24%）、BGEN-031（凭密码/凭证交易视为本人及密码泄露风险分配），命中均转需人工确认并锚定原文。**AI 可信度**——红线等级 LLM 判不合规一律降为需人工确认（保留红线等级、引文与依据，不计红线不合规）；PROP-011/GEN-010/CI-003 列入过报敏感清单，LLM 不合规转需人工确认；意见书新增「投保/签约流程留痕核对清单」「审查范围（未含特别约定/投保单等）」与自动版本提示；AI 预审建议入 CSV/意见书并统计采纳/驳回/待评估；AI 选包短文档给全文并放宽引文回验（仍须逐字出自全文）；相关条款锚点补全并标注“（相关条款）”。
 
 **合规声明**：本工具输出为机器预审意见，供审查人员参考，不构成法律意见，不能替代人工审查结论。
 """
@@ -1321,7 +1339,7 @@ with tab_about:
 │  ├─ ocr.py               # RapidOCR 本地离线 OCR（限线程/关自旋，初始化与单页超时保护）
 │  ├─ clause.py            # 章—条切分（PDF 页码 / DOCX 段落定位），保留锚点
 │  ├─ classify.py          # 合同类型识别 → 要点包自动选择（车险/通用类合同规则）；ai_route：AI 选包与适用性
-│  ├─ engine.py            # 规则引擎（6 种方法 + 中文数字 + 字体/居中显著提示 + applies_to 适用性）+ AI 复核/反查/预审 + PDF/DOCX 锚点
+│  ├─ engine.py            # 规则引擎（8 种方法 + 中文数字 + 字体/居中显著提示 + applies_to 适用性 + 材料分册门控 + 相关条款锚点）+ AI 复核/反查/预审 + PDF/DOCX 锚点
 │  ├─ annotate.py          # 批注版 PDF（仅 PDF / 图片通道；默认只框问题项；防二次批注/摘要剥离）
 │  ├─ annotate_docx.py     # 批注版 DOCX（T2）：run 拆分 + Word 标准批注；固定四行；表内段落可锚；防二次批注；范围回读
 │  ├─ llm_router.py        # OpenAI 兼容多 provider 适配层（重试/fallback/json_mode 降级/缓存/并发/预算/LLM_MOCK=1）
@@ -1331,7 +1349,7 @@ with tab_about:
 ├─ data/
 │  ├─ regulations.yaml     # 法规依据库（132 条：保险 66 + 银行 66，全部核验）
 │  ├─ contract_types.yaml  # 类型识别词表/阈值/域映射（法务可改）
-│  ├─ checkpoints/*.yaml   # 审查要点包（12 包共 207 条：保险 8 包 116 + 银行 4 包 91）
+│  ├─ checkpoints/*.yaml   # 审查要点包（12 包共 212 条：保险 8 包 119 + 银行 4 包 93）
 │  └─ samples/             # 内置 PDF 样例；step4/docx/ 为 6 份合成 DOCX（含 manifest 真值）
 └─ docs/法规依据索引.md      # 可交付的法规出处清单""",
         language="text",

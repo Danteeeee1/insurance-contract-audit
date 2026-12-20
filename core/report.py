@@ -67,6 +67,127 @@ def doc_type_label(doc) -> str:
     return "电子文本 PDF"
 
 
+_VERSION_PATS = (
+    r"20\d{2}\s*年\s*(?:\d{1,2}\s*月)?\s*(?:修订版|修订|版)",
+    r"20\d{2}\s*年版",
+    r"ABC\s*[（(]20\d{2}[）)]\s*\d+-\d+",
+)
+
+# 条款文本之外需调取流程留痕核对的要点（P1-4）
+PROCESS_CHECKS = (
+    ("GEN-006", "投保单/投保提示书签章与抄录",
+     "调取投保单签章页、投保提示书、投保人抄录声明、回执/签收记录，核对是否已就保险责任、责任免除等履行明确说明义务。"),
+    ("GEN-001", "免责条款显著提示与说明留痕",
+     "核对条款送达版本是否以加粗/底纹/字体等显著标识免责条款，并留存单独提示、勾选或双录/线上单独确认记录。"),
+    ("GEN-024", "重大利害关系条款提示说明",
+     "调取双录/销售页面/投保提示书，核对等待期、犹豫期、退保损失、费用扣除、续保等条款是否突出提示并说明。"),
+    ("CI-015", "疾病定义与限定条件提示说明",
+     "核对投保时是否向投保人提供疾病定义全文（含 ICD-10 等分类标准）并以常人能理解的方式解释说明、留存签章或双录。"),
+    ("GEN-025", "等待期出险处理条款提示说明",
+     "核对等待期及出险处理（拒赔/终止合同/退费）条款是否显著提示并明确说明，留存投保人确认记录。"),
+    ("ACC-013", "驾驶人/临时停放等范围限定提示说明",
+     "核对释义、免责条款及销售页面是否对驾驶人/乘坐人/临时停放等限定作显著提示与明确说明。"),
+    ("BGEN-001", "格式条款提示与说明义务",
+     "调取签约面签/双录记录、格式条款提示说明确认页及合同签章页，确认已履行提示说明义务。"),
+    ("BGEN-031", "密码/凭证交易风险条款提示说明",
+     "核对密码交易“视为本人”、挂失与盗刷责任条款是否显著提示，并留存签约说明/确认记录。"),
+    ("BCC-021", "综合息费展示与客户确认",
+     "核对领用协议、对账单、业务办理页面是否展示透支利率、违约金、分期手续费及合计年化成本，并留存客户确认。"),
+)
+PROCESS_GENERIC = ("通用", "签约/投保流程留痕",
+                   "投保单/合同签章页、投保提示书、免责条款单独提示与说明记录、双录或线上告知留痕、回执/签收记录。")
+SCOPE_TEXT = ("仅所提供条款/合同正文文本；未包含特别约定、批单、投保单、保单附页等补充材料"
+              "（如有，请一并提供；特别约定/批单内容可能优先并改变结论）。")
+
+
+def version_hint(doc, meta: Dict[str, str] = None) -> str:
+    """版本提示：优先用调用方传入的 version_note，否则从文件名/文首自动识别版本标识。"""
+    meta = meta or {}
+    note = str(meta.get("version_note") or meta.get("version_hint") or "").strip()
+    if note:
+        return note if ("版本" in note or "年度" in note) else f"条款版本说明：{note}"
+    head = str(getattr(doc, "filename", "") or "") + "\n" + "\n".join(
+        str(getattr(l, "text", "") or "") for l in list(getattr(doc, "lines", None) or [])[:20])
+    found: List[str] = []
+    seen: set = set()
+    for pat in _VERSION_PATS:
+        for m in re.finditer(pat, head):
+            t = re.sub(r"\s+", " ", m.group(0).strip())
+            k = re.sub(r"\s+", "", t)
+            if t and k not in seen:
+                seen.add(k)
+                found.append(t)
+    if not found:
+        return ""
+    return ("文件标注版本：" + "、".join(found[:2]) +
+            "（自动识别自文件名/文首）；若与案涉保单/合同签署年度版本不一致，请以签署时适用的条款版本为准。")
+
+
+def advice_fields(f: Finding):
+    """(建议+置信度, 理由, 引文, 处理状态)。无 AI 预审建议返回四个空串。"""
+    adv = getattr(f, "ai_advice", None) or {}
+    sug0 = str(adv.get("suggested_status") or "").strip()
+    if not sug0:
+        return "", "", "", ""
+    try:
+        conf = float(adv.get("confidence", 0) or 0)
+    except Exception:
+        conf = 0.0
+    state = ("已采纳" if getattr(f, "advice_applied", False)
+             else ("已驳回" if getattr(f, "advice_rejected", False) else "待评估"))
+    return (f"{sug0}（置信度 {conf:.2f}）", str(adv.get("reason") or ""),
+            str(adv.get("quote") or ""), state)
+
+
+def advice_text(f: Finding) -> str:
+    """意见书/界面展示用的一行 AI 预审说明。"""
+    adv = getattr(f, "ai_advice", None) or {}
+    sug0 = str(adv.get("suggested_status") or "").strip()
+    if not sug0:
+        return ""
+    sug, reason, _quote, state = advice_fields(f)
+    if getattr(f, "advice_applied", False):
+        return f"已采纳 AI 建议：{sug}"
+    base = f"AI 预审建议：{sug}" + (f"｜{reason}" if reason else "")
+    if state == "已驳回":
+        base += "（已驳回，维持人工判断）"
+    return base
+
+
+def advice_summary(findings: List[Finding]) -> str:
+    """AI 预审建议采纳情况汇总（无建议时返回空串）。"""
+    advised = [f for f in findings if str((getattr(f, "ai_advice", None) or {}).get("suggested_status") or "").strip()]
+    if not advised:
+        return ""
+    ad = sum(1 for f in advised if getattr(f, "advice_applied", False))
+    rj = sum(1 for f in advised if getattr(f, "advice_rejected", False))
+    pd = len(advised) - ad - rj
+    rate = (ad / (ad + rj) * 100.0) if (ad + rj) else 0.0
+    return (f"AI 预审建议共 {len(advised)} 条：已采纳 {ad} 条、已驳回 {rj} 条、待人工评估 {pd} 条"
+            + (f"；已处理项采纳率 {rate:.0f}%" if (ad + rj) else "；尚无人工处理记录"))
+
+
+def process_checklist_rows(findings: List[Finding]) -> List[List[str]]:
+    """投保/签约流程留痕核对清单：只列本次未通过/待确认的流程相关要点（无则给通用行）。"""
+    by = {f.cid: f for f in findings if f.status not in ("通过", "不适用")}
+    rows = []
+    for cid, title, action in PROCESS_CHECKS:
+        f = by.get(cid)
+        if f is not None:
+            rows.append([cid, f.status, title, action])
+    if not rows:
+        cid, title, action = PROCESS_GENERIC
+        return [[cid, "—", title, action]]
+    rows.append(["通用", "—", "材料清单",
+                 "投保单/合同签章页、投保提示书、免责条款单独提示与说明记录、双录或线上告知留痕、回执/签收记录。"])
+    return rows
+
+
+def _ev_tag(e: dict) -> str:
+    """证据是否为“相关条款”锚点（非直接命中）。"""
+    return "（相关条款）" if e.get("related") else ""
+
+
 def to_rows(findings: List[Finding]) -> List[dict]:
     rows = []
     for f in findings:
@@ -77,6 +198,9 @@ def to_rows(findings: List[Finding]) -> List[dict]:
             dict.fromkeys(str(e["para_idx"]) for e in f.evidence if e.get("para_idx") is not None)
         )
         clause = next((e["clause"] for e in f.evidence if e.get("clause")), "")
+        adv_sug, adv_reason, adv_quote, adv_state = advice_fields(f)
+        anchor_note = ("直接命中" if any(not e.get("related") for e in f.evidence)
+                       else ("相关条款" if f.evidence else "无锚点"))
         rows.append(
             {
                 "要点编号": f.cid,
@@ -93,6 +217,11 @@ def to_rows(findings: List[Finding]) -> List[dict]:
                 "置信度": f"{f.confidence:.2f}",
                 "审查方法": f.method,
                 "要点包": f.pack,
+                "锚点说明": anchor_note,
+                "AI预审建议": adv_sug,
+                "AI预审理由": adv_reason,
+                "AI预审引文": adv_quote,
+                "AI建议处理": adv_state,
             }
         )
     return rows
@@ -131,6 +260,10 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
     L.append(f"- 适用要点包：{meta.get('packs', '')}（版本 {meta.get('version', '')}）")
     if meta.get("packs_dropped"):
         L.append(f"- 按内容过滤要点包：{meta['packs_dropped']}（已剔除，不参与本次审查）")
+    L.append(f"- 审查范围：{(('已含补充材料：' + meta.get('extra_materials', '')) if meta.get('extra_materials') else SCOPE_TEXT)}")
+    _vh = version_hint(doc, meta)
+    if _vh:
+        L.append(f"- 版本提示：{_vh}")
     L.append(f"- 审查时间：{now}")
     L.append(
         "- 审查方式：规则引擎（离线可复现）"
@@ -175,7 +308,7 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
         if f.evidence:
             L.append(f"- **原文锚点**：")
             for e in f.evidence[:3]:
-                loc = evidence_loc(e)
+                loc = evidence_loc(e) + _ev_tag(e)
                 L.append(f"  - {loc}：「{e['text'][:200]}」")
         if f.basis:
             L.append(f"- **依据**：")
@@ -190,16 +323,15 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
     if reviews:
         L.append("## 三、需人工确认项")
         L.append("")
+        _adv_sum = advice_summary(findings)
+        if _adv_sum:
+            L.append(f"- {_adv_sum}")
+            L.append("")
         L.append("| 编号 | 要点 | 原因 |")
         L.append("| --- | --- | --- |")
         for f in reviews:
-            adv = ""
-            ai_adv = getattr(f, "ai_advice", None) or {}
-            if ai_adv.get("suggested_status"):
-                if getattr(f, "advice_applied", False):
-                    adv = f"；已采纳 AI 建议：{ai_adv['suggested_status']}"
-                else:
-                    adv = f"；AI 预审建议：{ai_adv['suggested_status']}（置信度 {float(ai_adv.get('confidence', 0)):.2f}）"
+            adv_txt = advice_text(f)
+            adv = ("；" + adv_txt) if adv_txt else ""
             L.append(f"| {f.cid} | {f.title} | {f.detail[:100]}{adv} |")
         L.append("")
 
@@ -231,6 +363,15 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
     L.append("- 扫描件经本地 OCR 识别，可能存在识别误差；关键数字（天数、比例、保额）建议对照原件复核。")
     if not meta.get("use_llm") == "是":
         L.append("- 本次未启用大模型，语义类要点（模糊表述、定义一致性、责任范围冲突）未自动判定，已列入“需人工确认”。")
+    L.append("")
+    L.append("## 投保 / 签约流程留痕核对清单（条款文本之外）")
+    L.append("")
+    L.append("以下事项无法仅凭条款/合同文本判定，需调取投保或签约流程留痕材料核对：")
+    L.append("")
+    L.append("| 编号 | 结论 | 核对事项 | 需调取的材料与核对内容 |")
+    L.append("| --- | --- | --- | --- |")
+    for _cid, _st, _tt, _act in process_checklist_rows(findings):
+        L.append(f"| {_cid} | {_st} | {_tt} | {_act} |")
     return "\n".join(L)
 
 
@@ -503,6 +644,11 @@ def to_docx(doc, findings: List[Finding], summary: Dict[str, int], meta: Dict[st
     pairs.append(("适用要点包", f"{meta.get('packs', '')}（版本 {meta.get('version', '')}）"))
     if meta.get("packs_dropped"):
         pairs.append(("按内容过滤要点包", f"{meta['packs_dropped']}（已剔除，不参与本次审查）"))
+    pairs.append(("审查范围", ("已含补充材料：" + str(meta.get("extra_materials")))
+                  if meta.get("extra_materials") else SCOPE_TEXT))
+    _vh = version_hint(doc, meta)
+    if _vh:
+        pairs.append(("版本提示", _vh))
     pairs.append(("审查时间", now))
     pairs.append(("审查方式", "规则引擎（离线可复现）" + (
         "；已启用大模型语义辅助" if meta.get("use_llm") == "是" else "；未启用大模型，语义类要点转人工确认")))
@@ -540,7 +686,7 @@ def to_docx(doc, findings: List[Finding], summary: Dict[str, int], meta: Dict[st
                 loc = evidence_loc(e)
                 if loc and loc not in locs:
                     locs.append(loc)
-            quotes = [f"{evidence_loc(e)}：「{e['text'][:200]}」" for e in f.evidence[:3]]
+            quotes = [f"{evidence_loc(e)}{_ev_tag(e)}：「{e['text'][:200]}」" for e in f.evidence[:3]]
             if not quotes:
                 quote_txt = "—（疑似缺失，无原文锚点）"
             elif len(quotes) == 1:
@@ -568,18 +714,15 @@ def to_docx(doc, findings: List[Finding], summary: Dict[str, int], meta: Dict[st
         rows = []
         for f in reviews:
             why = (f.detail or "")[:300]
-            ai_adv = getattr(f, "ai_advice", None) or {}
-            if ai_adv.get("suggested_status"):
-                if getattr(f, "advice_applied", False):
-                    why += f"\n已采纳 AI 建议：{ai_adv['suggested_status']}"
-                else:
-                    why += (f"\nAI 预审建议：{ai_adv['suggested_status']}"
-                            f"（置信度 {float(ai_adv.get('confidence', 0) or 0):.2f}）")
-                    if ai_adv.get("reason"):
-                        why += f"｜{ai_adv['reason']}"
+            adv_txt = advice_text(f)
+            if adv_txt:
+                why += f"\n{adv_txt}"
             rows.append([f.cid, f.level, f.title, why])
         n_sec += 1
         _dx_heading(d, f"{_dx_cn(n_sec)}、需人工确认项（共 {len(reviews)} 条）")
+        _adv_sum = advice_summary(findings)
+        if _adv_sum:
+            _dx_para(d, _adv_sum, size=9, color=_GRAY)
         t = _dx_table(d, ["编号", "等级", "要点", "原因 / AI 预审建议"], rows,
                       [1.9, 1.0, 4.6, 9.9], size=8.5, center_cols=(0, 1))
         _dx_color_cells(t, 1, ("红线",), _RED)
@@ -619,6 +762,12 @@ def to_docx(doc, findings: List[Finding], summary: Dict[str, int], meta: Dict[st
     notes.append("本意见为机器预审结论，须经审查人员复核确认后方可作为正式意见使用；"
                  "AI 意见不构成法律意见，不替代人工判断。")
     _dx_bullets(d, notes)
+
+    # ---- 投保/签约流程留痕核对清单（P1-4：条款文本之外）
+    _dx_heading(d, "投保 / 签约流程留痕核对清单（条款文本之外）")
+    _dx_para(d, "以下事项无法仅凭条款/合同文本判定，需调取投保或签约流程留痕材料核对：", size=9.5)
+    _dx_table(d, ["编号", "结论", "核对事项", "需调取的材料与核对内容"],
+              process_checklist_rows(findings), [1.7, 1.4, 4.2, 10.1], size=8.5, center_cols=(0, 1))
 
     # ---- 附录
     _dx_heading(d, "附录：要点覆盖率与证据锚定")

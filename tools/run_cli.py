@@ -59,7 +59,9 @@ def main():
     ap.add_argument("--no-annot-summary", action="store_true",
                     help="不在批注版开头插入置顶摘要页")
     ap.add_argument("--annotate-review", action="store_true",
-                    help="批注时同时框出“需人工确认”项（默认只框不合规+疑似缺失，需人工确认仍在摘要清单）")
+                    help="批注时同时框出/批注“需人工确认”项（默认已开启，与界面默认勾选一致；保留此参数兼容旧命令）")
+    ap.add_argument("--no-annotate-review", action="store_true",
+                    help="关闭“需人工确认”项批注（仅批注不合规+疑似缺失；需人工确认仍在摘要清单/意见书列出）")
     ap.add_argument("--annotate-all", action="store_true",
                     help="连“通过”项也批注")
     ap.add_argument("--no-content-filter", action="store_true",
@@ -197,12 +199,13 @@ def main():
         meta["ai_skipped"] = f"{n_skip} 条（AI 判定产品形态/险种不适用，已计入“不适用”）"
 
     annot_path = ""
+    review_on = bool(args.annotate_review or not args.no_annotate_review)
     if (args.annotate or args.annotate_dir) and doc.kind == "docx":
         from core.annotate_docx import annotate_docx
         from core.engine import ST_FAIL, ST_MISSING, ST_PASS, ST_REVIEW
         if args.annotate_all:
             sts = (ST_FAIL, ST_MISSING, ST_REVIEW, ST_PASS)
-        elif args.annotate_review:
+        elif review_on:
             sts = (ST_FAIL, ST_MISSING, ST_REVIEW)
         else:
             sts = (ST_FAIL, ST_MISSING)
@@ -217,7 +220,7 @@ def main():
         from core.engine import ST_FAIL, ST_MISSING, ST_PASS, ST_REVIEW
         if args.annotate_all:
             sts = (ST_FAIL, ST_MISSING, ST_REVIEW, ST_PASS)
-        elif args.annotate_review:
+        elif review_on:
             sts = (ST_FAIL, ST_MISSING, ST_REVIEW)
         else:
             sts = (ST_FAIL, ST_MISSING)
@@ -231,7 +234,7 @@ def main():
         annot_path = str(stat["out_path"])
         meta["annotated"] = "是"
         rev_txt = (f"需人工确认已框选 {stat['anchored_review']}/{stat['total_review']}，"
-                   if (args.annotate_review or args.annotate_all) else
+                   if (review_on or args.annotate_all) else
                    f"需人工确认 {stat['total_review']} 项仅在摘要清单列出，")
         print(f"[批注] {stat['n_box']} 处框选 + {stat['n_note']} 条便签，"
               f"覆盖 {stat['n_finding']} 个要点，文首摘要 {stat['summary_pages']} 页；{rev_txt}"

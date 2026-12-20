@@ -1,6 +1,6 @@
 pack: 家庭财产险/企业财产险/责任险
-version: 0.3.0
-updated: "2026-12-20"
+version: 0.3.1
+updated: "2026-12-21"
 owner: 合规部
 applies_to: [财产险, 责任险]
 
@@ -31,6 +31,9 @@ checkpoints:
     params:
       keywords: ["保险利益"]
       mode: all
+      missing_status: 需人工确认
+      missing_note: "保险利益属法定要求（《保险法》第十二条），通常载于投保单/保险单而非条款正文；请核对投保环节，不直接判条款缺失。"
+      related_keywords: ["保险标的", "投保人", "被保险人", "保险责任", "损失", "保险金"]
     requirement: 保险法第十二条、第三十一条要求投保人对保险标的具有保险利益，条款未提示将削弱合同效力基础。
     suggestion: 增加"投保人对保险标的应当具有保险利益，保险利益消失时本合同终止"的条款。
     basis: [SALE-13, LAW-INS-19]

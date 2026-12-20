@@ -231,10 +231,10 @@ for bf in bank_files:
     check(bf in packs, f"已装载银行要点包 {bf}")
 bank_cps = load_checkpoints([packs[f] for f in bank_files], regs)
 cnt = Counter(cid.split("-")[0] for cid in (c["id"] for c in bank_cps))
-check(cnt.get("BGEN") == 30, f"通用包 30 条（实际 {cnt.get('BGEN')}）")
-check(cnt.get("BLOAN") == 21 and cnt.get("BGUA") == 20 and cnt.get("BCC") == 20,
-      f"借款/担保/信用卡 21/20/20 条（实际 {cnt.get('BLOAN')}/{cnt.get('BGUA')}/{cnt.get('BCC')}）")
-check(len(bank_cps) == 91, f"银行要点合计 91 条（实际 {len(bank_cps)}）")
+check(cnt.get("BGEN") == 31, f"通用包 31 条（实际 {cnt.get('BGEN')}）")
+check(cnt.get("BLOAN") == 21 and cnt.get("BGUA") == 20 and cnt.get("BCC") == 21,
+      f"借款/担保/信用卡 21/20/21 条（实际 {cnt.get('BLOAN')}/{cnt.get('BGUA')}/{cnt.get('BCC')}）")
+check(len(bank_cps) == 93, f"银行要点合计 93 条（实际 {len(bank_cps)}）")
 all_problems = validate_packs(regs)
 check(not all_problems, f"全部 12 个要点包校验通过（id 唯一 / basis 无断链 / method 合法），问题 {len(all_problems)} 个")
 if all_problems:
@@ -498,9 +498,9 @@ if os.path.isdir(pub_dir):
                 check(by10.get("BGUA-001") == "不适用" and by10.get("BGUA-015") == "通过",
                       f"  抵押合同：BGUA-001 不适用、BGUA-015 通过（实际 {by10.get('BGUA-001')}/{by10.get('BGUA-015')}）")
     pm10 = {p["file"]: p for p in list_packs()}
-    check(pm10["bank_general.yaml"]["version"] == "1.0.2" and pm10["bank_loan.yaml"]["version"] == "1.1.0"
+    check(pm10["bank_general.yaml"]["version"] == "1.1.0" and pm10["bank_loan.yaml"]["version"] == "1.1.0"
           and pm10["bank_guarantee.yaml"]["version"] == "1.0.1",
-          "银行三包版本记为 v1.0.2 / v1.1.0 / v1.0.1（changelog 已追加）")
+          "银行三包版本记为 v1.1.0 / v1.1.0 / v1.0.1（changelog 已追加）")
 
 print("[用例 11] T0' 样例工厂：6 份合成 DOCX 与 manifest 一致 + 无模型基线真值 + Anchor 接口")
 import hashlib as _hashlib
@@ -842,8 +842,8 @@ class _FakeAI:
 
 # 13.1 要点包目录（供模型选包/适用性判断）
 _cat = _pack_catalog()
-check(len(_cat) == 12 and sum(len(v["checkpoints"]) for v in _cat.values()) == 207,
-      f"要点包目录 12 包 207 条（实际 {len(_cat)} 包 / {sum(len(v['checkpoints']) for v in _cat.values())} 条）")
+check(len(_cat) == 12 and sum(len(v["checkpoints"]) for v in _cat.values()) == 212,
+      f"要点包目录 12 包 212 条（实际 {len(_cat)} 包 / {sum(len(v['checkpoints']) for v in _cat.values())} 条）")
 
 # 13.2 AI 选包：纠正规则多选（车险被同时带上 property_liability）+ 跳过要点白名单校验
 _ai_doc = _Doc(filename="车险测试.pdf", page_count=2, kind="text", lines=[
@@ -2010,11 +2010,11 @@ try:
         meta_extra={"packs": "通用条款合规、银行合同通用条款、银行借款合同", "version": "0.3.0、1.0.2、1.1.0"})
     _t22_docx = _DocxDoc21(_io.BytesIO(_t22_r["docx"]))
     _t22_mrows = {r.cells[0].text: r.cells[1].text for r in _t22_docx.tables[0].rows}
-    check(_t22_r["summary"]["总要点数"] == 51 and _t22_r["summary"]["不适用"] == 4
+    check(_t22_r["summary"]["总要点数"] == 52 and _t22_r["summary"]["不适用"] == 4
           and _t22_r["meta"]["packs"] == "银行合同通用条款、银行借款合同"
-          and _t22_r["meta"]["version"] == "1.0.2、1.1.0"
+          and _t22_r["meta"]["version"] == "1.1.0、1.1.0"
           and [d["file"] for d in _t22_r["packs_filtered"]] == ["common.yaml"],
-          "管线 S4-02（common+bank_general+bank_loan）：剔除保险通用包后 51 条（不适用 4），meta 重写为 bank_general+bank_loan")
+          "管线 S4-02（common+bank_general+bank_loan）：剔除保险通用包后 52 条（不适用 4），meta 重写为 bank_general+bank_loan")
     check("按内容过滤要点包" in _t22_r["md"] and "不适用保险通用包" in _t22_r["md"]
           and "按内容过滤要点包" in _t22_mrows and "通用条款合规（common.yaml）" in _t22_mrows["按内容过滤要点包"]
           and _t22_mrows["适用要点包"].startswith("银行合同通用条款、银行借款合同"),
@@ -2029,9 +2029,9 @@ try:
     check("均与文件内容不符" in _t22_raised and "通用条款合规" in _t22_raised,
           "所选要点包与内容全部不符（仅 common 审银行合同）→ 抛 ValueError 说明原因，不产出空报告")
     _t22_off = _pipeline.run_audit_file(_t22_02, _t22_only_common, use_llm=False, doc=_d22_02, content_filter=False)
-    check(_t22_off["summary"]["总要点数"] == 24 and not _t22_off["packs_filtered"]
+    check(_t22_off["summary"]["总要点数"] == 25 and not _t22_off["packs_filtered"]
           and "packs_dropped" not in _t22_off["meta"],
-          "content_filter=False 可关闭筛选（24 条 common 要点原样审查）")
+          "content_filter=False 可关闭筛选（25 条 common 要点原样审查）")
 
     # AI 选包结果同样按内容复核：误加同域但内容未体现的业务包会被剔除
     _d22_auto = load_document(os.path.join(SAMPLE, "violation_cases", "auto",
@@ -2052,8 +2052,8 @@ try:
                           "--packs", "common,bank_general,bank_loan", "--no-llm", "--out", _t22_cli],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
     check(_t22_c1.returncode == 1 and "[内容筛选]" in _t22_c1.stdout
-          and "通用条款合规（common.yaml）" in _t22_c1.stdout and "总要点 51" in _t22_c1.stdout,
-          "CLI --packs 含错域包：打印 [内容筛选] 原因，按 51 条执行（rc=1 为红线不合规门禁）")
+          and "通用条款合规（common.yaml）" in _t22_c1.stdout and "总要点 52" in _t22_c1.stdout,
+          "CLI --packs 含错域包：打印 [内容筛选] 原因，按 52 条执行（rc=1 为红线不合规门禁）")
     _t22_c2 = _sub22.run([sys.executable, os.path.join(_root22, "tools", "run_cli.py"), _t22_02,
                           "--packs", "common", "--no-llm", "--out", _t22_cli],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
@@ -2062,8 +2062,8 @@ try:
     _t22_c3 = _sub22.run([sys.executable, os.path.join(_root22, "tools", "run_cli.py"), _t22_02,
                           "--packs", "common", "--no-llm", "--no-content-filter", "--out", _t22_cli],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
-    check(_t22_c3.returncode == 0 and "总要点 24" in _t22_c3.stdout,
-          "CLI --no-content-filter 关闭筛选后可审查 24 条（兼容旧行为）")
+    check(_t22_c3.returncode == 0 and "总要点 25" in _t22_c3.stdout,
+          "CLI --no-content-filter 关闭筛选后可审查 25 条（兼容旧行为）")
 
     # 界面（AppTest，手动指定模式）：结果卡提示 + 仅错域包时报未完成文件
     from streamlit.testing.v1 import AppTest as _AppTest22
@@ -2076,10 +2076,10 @@ try:
         ["common.yaml", "bank_general.yaml", "bank_loan.yaml"]).run()
     [b for b in _at22.button if "DOCX 样例试跑" in b.label][0].click().run()
     _res22 = (_at22.session_state["results_by_channel"].get("docx") or [])
-    check(not _at22.exception and _res22 and _res22[0]["summary"]["总要点数"] == 51
+    check(not _at22.exception and _res22 and _res22[0]["summary"]["总要点数"] == 52
           and [d["file"] for d in _res22[0].get("packs_filtered", [])] == ["common.yaml"]
           and any("按文件内容过滤要点包" in c.value and "不适用保险通用包" in c.value for c in _at22.caption),
-          "AppTest 手动模式选 common+bank_general+bank_loan 审 S4-02：结果卡提示已按内容剔除保险通用包，结论按 51 条")
+          "AppTest 手动模式选 common+bank_general+bank_loan 审 S4-02：结果卡提示已按内容剔除保险通用包，结论按 52 条")
     [m for m in _at22.multiselect if m.label == "适用要点包"][0].set_value(["common.yaml"]).run()
     [b for b in _at22.button if "DOCX 样例试跑" in b.label][0].click().run()
     _d22_err = " ".join(df.value.to_string() for df in _at22.dataframe) if _at22.dataframe else ""
@@ -2087,6 +2087,227 @@ try:
           "AppTest 仅选错域包：作为“未完成文件”显示原因，界面不崩溃")
 finally:
     _shutil22.rmtree(_t22_tmp, ignore_errors=True)
+
+# ============================================================================
+print("[用例 23] T6 第四步全链路联调脚本（step4_e2e 离线）：S4-02/S4-03 真值门禁 + 四导出 + 批注")
+import shutil as _shutil23
+import subprocess as _sub23
+import tempfile as _temp23
+
+_root23 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_t23_tmp = _temp23.mkdtemp(prefix="ia_t23_")
+try:
+    _t23_out = os.path.join(_t23_tmp, "e2e")
+    _t23_cp = _sub23.run([sys.executable, os.path.join(_root23, "tools", "step4_e2e.py"),
+                          "--mode", "offline", "--only", "S4-02,S4-03", "--out", _t23_out],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root23)
+    _t23_files = sorted(os.listdir(_t23_out)) if os.path.isdir(_t23_out) else []
+    _t23_exp = sorted([
+        "S4-02_个人借款合同_已知问题版_意见书.docx", "S4-02_个人借款合同_已知问题版_意见书.md",
+        "S4-02_个人借款合同_已知问题版_台账.csv", "S4-02_个人借款合同_已知问题版_批注版.docx",
+        "S4-03_个人借款合同_修复版_意见书.docx", "S4-03_个人借款合同_修复版_意见书.md",
+        "S4-03_个人借款合同_修复版_台账.csv", "S4-03_个人借款合同_修复版_批注版.docx",
+    ])
+    check(_t23_cp.returncode == 0 and "E2E PASS" in _t23_cp.stdout and _t23_files == _t23_exp,
+          f"step4_e2e 离线模式：S4-02/S4-03 各四导出落盘（{len(_t23_files)} 个文件），退出码 0")
+    check("expected.rule 3/3" in _t23_cp.stdout and "must_not_hit 命中 0/10" in _t23_cp.stdout
+          and "[S4-03]" in _t23_cp.stdout and "高/红线问题 []" in _t23_cp.stdout
+          and "批注版：31 条批注（可锚定 31，未锚定 0）" in _t23_cp.stdout,
+          "step4_e2e 真值门禁：S4-02 expected.rule 3/3 + must_not_hit 0/10；S4-03 高/红线 0；批注 31 条（问题 3 + 需人工确认 28，默认全锚定）")
+    _t23_doc = _DocxDoc21(os.path.join(_t23_out, next(
+        x for x in _t23_exp if x.startswith("S4-02") and x.endswith("意见书.docx"))))
+    check(any(t.rows[0].cells[0].text == "等级" for t in _t23_doc.tables)
+          and any("总要点数" in c.text for t in _t23_doc.tables for c in t.rows[0].cells),
+          "step4_e2e 产物：S4-02 意见书 DOCX 可回读（含统计表与风险清单表）")
+finally:
+    _shutil23.rmtree(_t23_tmp, ignore_errors=True)
+
+# ============================================================================
+print("[用例 24] P0/P1：疑似缺失治理 + 定义/窗口规则 + LLM 红线降级 + 报告闭环")
+from core.loader import Document as _Doc24, Line as _Line24
+from core.engine import (
+    Context as _Ctx24, evaluate as _eval24, Finding as _Finding24,
+    ST_REVIEW as _RV24, ST_PASS as _PS24, ST_NA as _NA24, ST_MISSING as _MS24, ST_FAIL as _FL24,
+)
+from core.classify import (
+    ai_route as _ai_route24, ClassifyResult as _CR24, clear_llm_cache as _clear_llm24,
+)
+from docx import Document as _Docx24
+import io as _io24
+
+
+def _mk24(fname, texts):
+    lines = [_Line24(page=1, text=t, bbox=(10, 10 + 20 * i, 400, 26 + 20 * i),
+                     bold=False, size=10.0, font="SimSun", centered=False)
+             for i, t in enumerate(texts)]
+    return _Doc24(filename=fname, page_count=1, kind="text", lines=lines, page_sizes=[(595.0, 842.0)])
+
+
+def _ev24(cp, doc):
+    return _eval24(cp, _Ctx24(doc, parse_clauses(doc), None, False))
+
+
+def _cp24(cid, method, level="高", params=None, applies_to=None):
+    return {"id": cid, "title": cid, "level": level, "category": "测试", "method": method,
+            "params": params or {}, "requirement": "测试要求", "suggestion": "测试建议",
+            "basis": [], "applies_to": [] if applies_to is None else applies_to, "_domain": "保险"}
+
+
+_cps24 = {c["id"]: c for c in load_checkpoints(
+    [packs[f] for f in ("common.yaml", "critical_illness.yaml", "medical.yaml", "accident.yaml",
+                        "bank_general.yaml", "bank_creditcard.yaml", "life.yaml",
+                        "property_liability.yaml")], regs)}
+
+# ---- P0-1 疑似缺失范围/口径治理
+_d24_a = _mk24("测试条款.pdf", ["第一条 保险责任", "保险人依照本合同约定承担给付保险金责任。"])
+_f24_14 = _ev24(_cps24["GEN-014"], _d24_a)
+_f24_17 = _ev24(_cps24["GEN-017"], _d24_a)
+check(_f24_14.status == _PS24 and "三十日" in _f24_14.detail and _f24_17.status == _PS24
+      and "第二十五条" in _f24_17.detail,
+      f"GEN-014/GEN-017 未约定 → 通过（适用法定 30 日核定/60 日先予支付，不计疑似缺失）（实际 {_f24_14.status}/{_f24_17.status}）")
+_d24_short = _mk24("短期重疾.pdf", ["本合同的保险期间以保险合同载明的起讫时间为准，最长不超过一年。",
+                                   "第一条 保险责任", "被保险人经确诊患有重大疾病的，按约定给付保险金。"])
+_r24 = [_ev24(_cps24[c], _d24_short) for c in ("CI-002", "CI-007", "GEN-007")]
+_d24_gen9 = _mk24("要素条款.pdf", ["保险责任", "责任免除", "保险期间", "保险费", "保险金申请与给付",
+                                   "脚注：本条款所称重大疾病、现金价值等术语的定义见本条款。"])
+_f24_gen9 = _ev24(_cps24["GEN-009"], _d24_gen9)
+check(all(f.status == _NA24 for f in _r24) and _f24_gen9.status == _PS24,
+      f"短期一年期产品：CI-002/CI-007/GEN-007 → 不适用；GEN-009 同义词“定义/脚注”覆盖 → 通过（实际 {[f.status for f in _r24]}/{_f24_gen9.status}）")
+_f24_ci001 = _ev24(_cps24["CI-001"], _mk24("等待期未写天数.pdf", ["第一条 等待期", "本合同自生效之日起有等待期，具体以保险合同约定为准。"]))
+check(_f24_ci001.status == _RV24 and "未检出明确天数" in _f24_ci001.detail,
+      f"CI-001 提及等待期但未写天数 → 需人工确认（不再判疑似缺失）（实际 {_f24_ci001.status}）")
+_f24_ci009 = _ev24(_cps24["CI-009"], _mk24("纯重疾.pdf", ["第一条 保险责任", "保险人承担重大疾病保险责任。"]))
+check(_f24_ci009.status == _NA24 and "轻度疾病" in _f24_ci009.detail,
+      f"CI-009 纯重疾无轻/中症责任 → 不适用（实际 {_f24_ci009.status}）")
+_f24_med0 = _ev24(_cps24["MED-001"], _mk24("住院医疗.pdf", ["第一条 保险责任", "被保险人住院治疗，保险人按约定给付医疗保险金。"]))
+_f24_med1 = _ev24(_cps24["MED-001"], _mk24("等待期未写天数.pdf", ["本合同设有等待期，具体以保单载明为准。"]))
+check(_f24_med0.status == _PS24 and "未设等待期" in _f24_med0.detail and _f24_med1.status == _RV24,
+      f"MED-001 无等待期→通过；提及未写天数→需人工确认（实际 {_f24_med0.status}/{_f24_med1.status}）")
+_d24_bcc = _mk24("测试银行信用卡领用协议.pdf", ["信用卡领用协议", "年费按年收取，透支利息按日计收，收费项目以公告为准。"])
+_f24_bcc = _ev24(_cps24["BCC-004"], _d24_bcc)
+_d24_bcc2 = _mk24("测试银行信用卡申请材料.pdf", ["信用卡申请材料", "年费按年收取。"])
+_f24_bcc2 = _ev24(_cps24["BCC-004"], _d24_bcc2)
+check(_f24_bcc.status == _RV24 and _f24_bcc.scope_gated == "material" and "申请表" in _f24_bcc.detail
+      and _f24_bcc2.status == _MS24,
+      f"BCC 材料分册门控：仅领用协议→需人工确认（材料分册口径）；文件名含申请材料→不门控仍疑似缺失（实际 {_f24_bcc.status}/{_f24_bcc2.status}）")
+_f24_life = _ev24(_cps24["LIFE-001"], _mk24("寿险.pdf", ["第一条 身故保险金", "被保险人身故，受益人按约定领取保险金。"]))
+_f24_prop = _ev24(_cps24["PROP-002"], _mk24("财产险.pdf", ["第一条 保险责任", "因火灾造成保险标的损失，保险人赔偿。"]))
+check(_f24_life.status == _RV24 and _f24_life.evidence and _f24_prop.status == _RV24 and _f24_prop.evidence,
+      f"LIFE-001/PROP-002 条款不载明 → 需人工确认并回填相关锚点（实际 {_f24_life.status}/{_f24_prop.status}，锚点 {len(_f24_life.evidence)}/{len(_f24_prop.evidence)}）")
+
+# ---- P0-2 定义限定/等待期终止/驾驶人/综合息费/密码条款
+_d24_def = _mk24("重疾定义.pdf", ["第十条 释义", "脊髓空洞症必须明确诊断并造成永久不可逆的神经系统功能障碍，"
+                                  "存在持续至少180天以上的神经系统功能缺失，并须满足下列至少一项条件：（1）延髓麻痹；（2）爪形手，肌力2级或以下。"])
+_f24_def = _ev24(_cps24["CI-015"], _d24_def)
+_f24_def0 = _ev24(_cps24["CI-015"], _mk24("普通重疾.pdf", [
+    "第一条 保险责任", "保险人按照本合同约定的保险金额给付保险金，确诊即按基本保险金额给付；",
+    "合同项下其他权利义务依照法律规定和本合同其他条款处理。"]))
+check(_f24_def.status == _RV24 and _f24_def.evidence and "疾病定义扫描" in _f24_def.detail
+      and "加粗占比" in _f24_def.detail and _f24_def0.status == _PS24,
+      f"CI-015 疾病定义限定条件扫描：命中→需人工确认+锚点+加粗占比；无候选→通过（实际 {_f24_def.status}/{_f24_def0.status}）")
+_f24_wait = _ev24(_cps24["GEN-025"], _mk24("等待期终止.pdf", ["被保险人在等待期内经确诊患有重大疾病的，保险人不承担保险责任，本合同终止。"]))
+_f24_wait0 = _ev24(_cps24["GEN-025"], _mk24("等待期继续有效.pdf", ["等待期内发生保险事故的，保险人不承担保险责任，本合同继续有效。"]))
+check(_f24_wait.status == _RV24 and _f24_wait.evidence and _f24_wait0.status == _PS24,
+      f"GEN-025 等待期内出险+合同终止 → 需人工确认；仅不承担责任且合同继续有效 → 通过（实际 {_f24_wait.status}/{_f24_wait0.status}）")
+_f24_acc = _ev24(_cps24["ACC-013"], _mk24("驾乘意外.pdf", ["被保险人作为驾驶人乘坐或驾驶机动车辆，在行驶过程中或为维护车辆继续运行的临时停放过程中遭受意外伤害。"]))
+_f24_acc0 = _ev24(_cps24["ACC-013"], _mk24("普通意外.pdf", ["被保险人遭受意外伤害的，保险人给付保险金。"]))
+check(_f24_acc.status == _RV24 and _f24_acc0.status == _PS24,
+      f"ACC-013 驾驶人/临时停放限定 → 需人工确认；无此限定 → 通过（不误报缺失）（实际 {_f24_acc.status}/{_f24_acc0.status}）")
+_f24_bcc21 = _ev24(_cps24["BCC-021"], _mk24("信用卡协议.pdf", ["透支日利率为万分之五，最低还款额未还部分的5%计收违约金。"]))
+_f24_bcc21_0 = _ev24(_cps24["BCC-021"], _mk24("信用卡协议2.pdf", ["透支利率按公告执行。"]))
+_f24_bg31 = _ev24(_cps24["BGEN-031"], _mk24("借记卡章程.pdf", ["凡使用密码进行的交易，均视为甲方亲自办理。"]))
+_f24_bg31_0 = _ev24(_cps24["BGEN-031"], _mk24("借记卡章程2.pdf", ["持卡人应妥善保管卡片。"]))
+check(_f24_bcc21.status == _RV24 and _f24_bcc21_0.status == _PS24
+      and _f24_bg31.status == _RV24 and _f24_bg31_0.status == _PS24,
+      f"BCC-021 综合息费 / BGEN-031 凭密码视为本人：命中→需人工确认、未命中→通过（实际 {_f24_bcc21.status}/{_f24_bcc21_0.status}/{_f24_bg31.status}/{_f24_bg31_0.status}）")
+
+# ---- P0-3 LLM 红线降级 + 过报敏感要点降级（普通高等级 LLM 不合规仍生效）
+class _Judge24:
+    enabled = True
+    last_error = None
+
+    def __init__(self, res):
+        self.res = res
+
+    def judge(self, *a, **k):
+        return self.res
+
+    def recheck(self, *a, **k):
+        return None
+
+    def find_anchor(self, *a, **k):
+        return None
+
+    def review_findings(self, *a, **k):
+        return None
+
+
+_d24_llm = _mk24("重疾测试.pdf", ["第一条 续保", "本产品为一年期短期健康保险，条款约定自动续保方式，未收到不再投保申请即延续有效。"])
+_quote24 = "条款约定自动续保方式"
+_j24 = _Judge24({"verdict": "不合规", "reason": "短期健康险不得约定自动续保", "evidence": [_quote24]})
+_f24_red = get(run_audit(_d24_llm, parse_clauses(_d24_llm),
+                         [_cp24("MED-009", "llm", level="红线")], _j24, use_llm=True), "MED-009")
+_f24_sup = get(run_audit(_d24_llm, parse_clauses(_d24_llm),
+                         [_cp24("CI-003", "llm", level="高")], _j24, use_llm=True), "CI-003")
+_f24_high = get(run_audit(_d24_llm, parse_clauses(_d24_llm),
+                          [_cp24("TEST-999", "llm", level="高")], _j24, use_llm=True), "TEST-999")
+check(_f24_red.status == _RV24 and _f24_red.llm_red_pending and "【红线风险·AI 初判，需人工确认】" in _f24_red.detail
+      and _f24_sup.status == _RV24 and _f24_sup.llm_suppressed and "过报敏感" in _f24_sup.detail
+      and _f24_high.status == _FL24,
+      f"LLM 红线→需人工确认（不直接计红线不合规）；CI-003 过报敏感→需人工确认；普通高等级 LLM 不合规仍生效（实际 {_f24_red.status}/{_f24_sup.status}/{_f24_high.status}）")
+
+# ---- P1 报告闭环：流程留痕清单 / 审查范围 / 版本提示 / AI 预审 CSV 与采纳统计 / 相关条款标注
+_f24_rv = _Finding24(cid="GEN-006", title="明确说明义务", level="高", category="条款效力",
+                     status=_RV24, method="keyword_present", pack="common", detail="未检出声明条款",
+                     requirement="r", suggestion="s")
+_f24_rv.ai_advice = {"suggested_status": "通过", "confidence": 0.72, "reason": "已载明明确说明",
+                     "quote": "保险人已明确说明", "evidence": {}}
+_f24_rv.advice_rejected = True
+_f24_rv.evidence = [{"page": 1, "clause": "第一条", "text": "相关条款原文", "bbox": [1, 1, 2, 2], "related": True}]
+_f24_ok = _Finding24(cid="GEN-014", title="核定时限", level="高", category="期限条款",
+                     status=_PS24, method="numeric", pack="common", detail="通过")
+_f24_rel = _Finding24(cid="TEST-REL", title="相关条款示例", level="高", category="测试",
+                      status=_FL24, method="llm", pack="common", detail="示例问题")
+_f24_rel.evidence = [{"page": 1, "clause": "第一条", "text": "相关条款原文", "bbox": [1, 1, 2, 2], "related": True}]
+_d24_rep = _mk24("测试合同2024年修订版.pdf", ["第一条 保险责任", "第二条 责任免除", "审查测试文本"])
+_m24 = {"packs": "通用条款合规", "version": "0.4.0", "use_llm": "否"}
+_md24 = _report.to_markdown(_d24_rep, [_f24_rv, _f24_ok, _f24_rel], {"总要点数": 2, "不合规": 1, "疑似缺失": 0, "需人工确认": 1, "通过": 1, "不适用": 0}, _m24)
+_rows24 = _report.to_rows([_f24_rv])
+check("投保 / 签约流程留痕核对清单" in _md24 and "| GEN-006 | 需人工确认 |" in _md24
+      and "审查范围：" in _md24 and "版本提示：" in _md24 and "2024年修订版" in _md24
+      and "AI 预审建议：通过（置信度 0.72）" in _md24 and "已驳回" in _md24
+      and "已驳回 1 条" in _md24 and "（相关条款）" in _md24
+      and _rows24[0]["AI预审建议"].startswith("通过") and _rows24[0]["AI建议处理"] == "已驳回"
+      and _rows24[0]["锚点说明"] == "相关条款",
+      "报告增强：流程留痕清单/审查范围/自动版本提示/AI 预审入 MD 与 CSV（已驳回+采纳统计）/相关条款标注")
+_dx24 = _Docx24(_io24.BytesIO(_report.to_docx(
+    _d24_rep, [_f24_rv, _f24_ok, _f24_rel],
+    {"总要点数": 2, "不合规": 1, "疑似缺失": 0, "需人工确认": 1, "通过": 1, "不适用": 0}, _m24)))
+_dx24_meta = {r.cells[0].text: r.cells[1].text for t in _dx24.tables for r in t.rows if len(r.cells) >= 2 and r.cells[0].text in ("审查范围", "版本提示")}
+_dx24_txt = "\n".join(p.text for p in _dx24.paragraphs)
+check("核对事项" in [c.text for t in _dx24.tables for c in t.rows[0].cells]
+      and "审查范围" in _dx24_meta and "版本提示" in _dx24_meta and "2024年修订版" in _dx24_meta.get("版本提示", "")
+      and "AI 预审建议共 1 条" in _dx24_txt,
+      "意见书 DOCX：元信息含审查范围/版本提示，正文含流程留痕核对表与 AI 预审采纳统计")
+
+# ---- P1-7 AI 选包引文回验放宽：短文档给全文 + 回验以全文为准（落在 3200 字之后也可通过）
+_clear_llm24()
+_long_lines = ["第一条 保险责任", "本保险条款适用一般医疗保险责任。"] + [
+    f"第{i}款 一般说明：本条为填充条款，用于构造超过三千二百字的短文档测试文本。" for i in range(1, 140)]
+_quote_late = "第二十条 续保条件：本产品续保需经保险人审核同意。"
+_long_lines.append(_quote_late)
+_d24_long = _mk24("医疗保险条款.pdf", _long_lines)
+_r24_cls = _CR24(domain="保险", gate="合同", business_packs=[], packs=["common.yaml"], primary="",
+                 confidence="低", needs_confirm=False, evidence={"zone": "医疗保险条款", "notes": [], "rules": []})
+class _Route24:
+    enabled = True
+    def route_packs(self, system, user):
+        return {"gate": "合同", "domain": "保险", "packs": ["medical"], "skip_checkpoints": [],
+                "reason": "医疗保险条款", "evidence": "“" + _quote_late + "”"}
+_r24_ai = _ai_route24(_d24_long, _r24_cls, _Route24())
+check(((_r24_ai.evidence or {}).get("ai") or {}).get("ok") is True and _r24_ai.business_packs == ["medical"]
+      and "medical.yaml" in _r24_ai.packs,
+      f"AI 选包引文回验放宽：短文档全文入参 + 全文回验，3200 字之后的引文（含引号）可通过（实际 {((_r24_ai.evidence or {}).get('ai') or {}).get('ok')}/{_r24_ai.business_packs}）")
 
 print()
 if fails:

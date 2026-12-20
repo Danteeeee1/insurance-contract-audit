@@ -896,14 +896,32 @@ def _route_prompt(result: ClassifyResult, zone: str, body: str, cat: dict) -> Tu
 
 
 def _match_source_quote(raw: str, src_norm: str, src_loose: str) -> str:
-    """引文回验：整句或分句必须能在名称区/正文摘录中逐字找到；返回命中的片段，失败返回空串。"""
-    raw = (raw or "").strip()
+    """引文回验：整句或分句必须能在全文中逐字找到；返回命中的片段，失败返回空串。
+
+    容忍模型引文首尾多带的引号/书名号/括号，以及标点/空白差异（宽松口径）；分句时整句、句号分句
+    按 4 字、逗号/顿号分句按 8 字起判，避免仅凭通用短词通过。
+    """
+    raw = (raw or "").strip().strip("“”\"'‘’《》〈〉()（）[]【】 \t\n")
     if not raw:
         return ""
-    frags = [raw] + [x.strip() for x in re.split(r"[；;。\n]", raw) if x.strip()]
-    for frag in frags:
+
+    def _hit(frag: str, min_n: int) -> bool:
+        f = frag.strip("“”\"'‘’《》〈〉()（）[]【】 \t\n")
+        fn = _norm(f)
+        return len(fn) >= min_n and (fn in src_norm or (len(fn) >= max(min_n, 6) and _loose_norm(f) in src_loose))
+
+    # 省略号拼接引文（如“甲……乙……”）：要求每个片段均逐字存在于原文，才视为通过
+    ell = [x.strip() for x in re.split(r"[…⋯]+|\.{3,}", raw) if x.strip()]
+    if len(ell) >= 2:
+        if all(_hit(x, 4) for x in ell):
+            return "……".join(ell)[:200]
+    cands = [(raw, 4)]
+    cands += [(x.strip(), 4) for x in re.split(r"[；;。\n]", raw) if x.strip()]
+    cands += [(x.strip(), 8) for x in re.split(r"[，,、：:]", raw) if x.strip()]
+    for frag, min_n in cands:
+        frag = frag.strip("“”\"'‘’《》〈〉()（）[]【】 \t\n")
         fn = _norm(frag)
-        if len(fn) >= 4 and (fn in src_norm or (len(fn) >= 6 and _loose_norm(frag) in src_loose)):
+        if len(fn) >= min_n and (fn in src_norm or (len(fn) >= max(min_n, 6) and _loose_norm(frag) in src_loose)):
             return frag
     return ""
 
@@ -935,7 +953,13 @@ def ai_route(doc, result: ClassifyResult, llm, cfg: Optional[dict] = None) -> Cl
         if not cfg:
             return result
         zone, body = _doc_excerpts(doc)
-        src = (zone or "") + "\n" + (body or "")
+        # 短文档（≤9000 字）直接给全文摘录，避免引文落在未给模型的段落；回验始终以全文为准
+        full_txt = "\n".join(
+            str(l.text) for l in (getattr(doc, "lines", None) or [])
+            if not getattr(l, "is_toc", False) and str(getattr(l, "text", "") or "").strip())
+        if 0 < len(_norm(full_txt)) <= 9000:
+            body = full_txt[:9000]
+        src = full_txt or ((zone or "") + "\n" + (body or ""))
         src_norm = _norm(src)
         if len(src_norm) < 30:
             return result
