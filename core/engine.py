@@ -226,6 +226,8 @@ class Finding:
     llm_red_pending: bool = False  # 红线 + AI 初判不合规：已降级为需人工确认（不得直接计红线不合规）
     llm_suppressed: bool = False   # 过报敏感要点 + AI 不合规：按口径转需人工确认
     scope_gated: str = ""          # 范围门控标记（如 material=材料分册口径），用于跳过后置模型复核/定位
+    llm_quote_unverified: bool = False  # LLM 引文回验失败（已重试 1 次）→ 转人工，保留模型参考结论
+    retrieval_partial: bool = False     # T3 长文档：结论仅基于检索到的条款片段（未覆盖全文）
 
     @property
     def is_problem(self) -> bool:
@@ -358,6 +360,23 @@ def _material_gate(cp: dict, params: dict, ctx: Context) -> Tuple[bool, str, str
     return True, want, note
 
 
+def _detect_clause_year(doc, full: str) -> List[int]:
+    """识别条款/合同文本中的备案年度、版本年度（如“新华保险[2015]疾病保险032号”“〔2020〕”“2024版”）。
+
+    仅用于“新旧规时点”提示：条款标注年度早于现行规则生效年度的，不直接判不合规，转人工确认适用时点。
+    """
+    txt = (getattr(doc, "filename", "") or "")[:80] + "\n" + (full or "")[:3000]
+    ys = set()
+    for pat in (r"[〔\[【（(]\s*(20[0-2]\d)\s*[〕\]】）)]", r"(20[0-2]\d)\s*年\s*(?:修订|修订版|版次)",
+                r"(20[0-2]\d)\s*版"):
+        for m in re.finditer(pat, txt):
+            try:
+                ys.add(int(m.group(1)))
+            except Exception:
+                continue
+    return sorted(ys)
+
+
 def _checkpoint_applicability(cp: dict, ctx: "Context") -> Tuple[bool, str]:
     """按要点 applies_to 与文档类型标签判断本要点是否适用；无法判定类型时不过滤。"""
     if not ctx.doc_tags:
@@ -415,6 +434,8 @@ class Context:
             self._full_pos += len(_t)
         self.full = "".join(norm(l.text) for l in self.lines)
         self.full_raw = body_text
+        self.clause_year: List[int] = _detect_clause_year(doc, self.full)
+        self.last_retrieval_partial: bool = False
         # 预建宽松索引，供多线程并行调用 anchor_quote 时只读访问
         self._loose_lines: List[Tuple[object, str]] = [(ln, norm_loose(ln.text)) for ln in self.lines]
         self._loose_clauses: List[Tuple[Clause, str, List[Tuple[int, int, object]]]] = []
@@ -857,6 +878,10 @@ def _retrieve_clauses(ctx: Context, keywords: List[str], max_clauses: int = 25,
         ctx.batch_retrievals += 1
         if st.get("truncated"):
             ctx.batch_truncated += 1
+        try:
+            ctx.last_retrieval_partial = bool(st.get("truncated")) or (len(picked) < len(ctx.clauses))
+        except Exception:
+            ctx.last_retrieval_partial = True
         return context, picked
     norm_kws = []
     for k in (keywords or []):
@@ -1018,6 +1043,8 @@ def evaluate(cp: dict, ctx: Context) -> Finding:
             _eval_pattern_flag(cp, params, ctx, f)
         elif method == "definition_scan":
             _eval_definition_scan(cp, params, ctx, f)
+        elif method == "statute_limitation":
+            _eval_statute_limitation(cp, params, ctx, f)
         elif method == "llm":
             _eval_llm(cp, params, ctx, f)
         else:
@@ -1029,6 +1056,21 @@ def evaluate(cp: dict, ctx: Context) -> Finding:
         f.detail = f"审查执行异常：{type(exc).__name__}: {exc}"
         f.confidence = 0.0
 
+    # 新旧规时点：条款备案/版本年度早于现行规则生效年度 → 不合规降为需人工确认并说明
+    _ry_raw = params.get("rule_effective_year")
+    if f.status == ST_FAIL and _ry_raw and getattr(ctx, "clause_year", None):
+        try:
+            _ry = int(_ry_raw)
+        except (TypeError, ValueError):
+            _ry = 0
+        if _ry and max(ctx.clause_year) < _ry:
+            f.status = ST_REVIEW
+            f.confidence = 0.45
+            _rname = str(params.get("rule_name") or "").strip()
+            f.detail = (f.detail.rstrip() + f"（时点提示：条款标注年度 {max(ctx.clause_year)} 早于现行规则"
+                        + (f"『{_rname}』" if _rname else "")
+                        + f"生效年度 {_ry}；备案时点适用的旧规则可能为较宽口径，"
+                        + "是否构成违规须按签署/备案时点适用规则人工核对，故不直接判不合规。）")
     # 材料分册门控：单一分册（领用合约/分期细则）不满足申请材料类要点的缺失判定条件
     if f.status == ST_MISSING:
         gated, gst, gnote = _material_gate(cp, params, ctx)
@@ -1304,9 +1346,10 @@ def _eval_highlight(cp, params, ctx: Context, f: Finding):
             idx, best = i, sc
             if sc == 3:
                 break
+    kw_label = "/".join(kws[:2]) if kws else "责任免除/除外责任"
     if idx is None:
         # 信用卡合约等常无独立“责任免除”章节，而以“除外/不承担责任”等散见表述出现：
-        # 不直接判“疑似缺失”，转为人工核对是否已作显著提示。
+        # 不直接判“疑似缺失”，转为人工核对是否已作显著提示。（等待期等其他 highlight 要点同理）
         inline_hits = []
         inline_kws = []
         for l in lines:
@@ -1318,15 +1361,18 @@ def _eval_highlight(cp, params, ctx: Context, f: Finding):
                         inline_hits.append(l)
         if inline_hits:
             f.status = ST_REVIEW
-            f.detail = ("未找到“责任免除/除外责任”独立章节标题，但正文存在免责类表述（"
+            f.detail = (f"未找到“{kw_label}”独立章节/条款标题，但正文存在相关表述（"
                         + "、".join(f"“{k}”" for k in inline_kws[:3])
-                        + "）；该合同无独立免责章节体例，是否已以显著方式提示需人工核对。")
+                        + "）；是否已以显著方式提示需人工核对。")
             f.confidence = 0.3
             f.evidence = [ctx.line_anchor(inline_hits[0])]
             f.anchor_kind = "direct"
             return
-        f.status = ST_MISSING
-        f.detail = "未找到“责任免除/除外责任”章节标题，条款结构可能不完整，请人工确认。"
+        _mst = str(params.get("missing_status") or ST_MISSING).strip()
+        if _mst not in (ST_MISSING, ST_REVIEW, ST_NA, ST_PASS):
+            _mst = ST_MISSING
+        f.status = _mst
+        f.detail = str(params.get("missing_detail") or f"未找到“{kw_label}”章节标题，条款结构可能不完整，请人工确认。")
         f.confidence = 0.6
         return
 
@@ -1629,7 +1675,7 @@ def _eval_definition_scan(cp, params, ctx: Context, f: Finding):
     snip = full[max(0, best_p - 90): min(len(full), best_p + 160)]
     evs: List[dict] = []
     repr_txt: List[str] = []
-    for _sc, _p in chosen[:3]:
+    for _sc, _p in chosen[:5]:
         _e = ctx.range_anchor(max(0, _p - 280), min(len(full), _p + 340), related=True, max_chars=260)
         if _e:
             evs.append(_e)
@@ -1640,11 +1686,82 @@ def _eval_definition_scan(cp, params, ctx: Context, f: Finding):
     f.detail = (
         f"疾病定义扫描：共检出 {len(chosen)} 处带附加限定条件的病种释义（最高分 {best_score}，"
         f"如“须满足下列…条件”+期限/认可医院、ICD-10/WHO 分类等），可能实质缩小保障范围而属免除或减轻保险人责任的条款；"
-        f"最典型片段：“{snip}…”。代表候选：" + "；".join(repr_txt) + f"。{hl_txt}。"
+        f"最典型片段：“{snip}…”。代表候选（按评分列出前 {min(5, len(chosen))} 处）：" + "；".join(repr_txt) + f"。{hl_txt}。"
         f"请人工对照《重大疾病保险的疾病定义使用规范（2020年修订版）》通行定义与投保提示/说明留痕，"
         f"判断该限定是否超出通行标准、是否已显著提示并明确说明。"
     )
     f.confidence = 0.55 if (ratio is None or ratio < 0.5) else 0.45
+
+
+def _eval_statute_limitation(cp, params, ctx: Context, f: Finding):
+    """保险金请求权诉讼时效的规则化判定（《保险法》第二十六条）——替代原 LLM 自由定级。
+
+    口径：人寿保险（doc_tags 含“寿险”等）5 年；人寿保险以外的其他保险 2 年；均自知道或应当知道
+    保险事故发生之日起算。约定 2 年且属人寿保险 → 不合规；其余（未约定 / 约定 5 年 / 非人寿保险约定 2 年）→ 通过。
+    """
+    def _pats(key: str):
+        out = []
+        for p in (params.get(key) or []):
+            try:
+                out.append(re.compile(str(p)))
+            except re.error:
+                continue
+        return out
+
+    full = ctx.full
+    m2 = None
+    for rg in _pats("two_year_patterns"):
+        m2 = rg.search(full)
+        if m2:
+            break
+    m5 = None
+    for rg in _pats("five_year_patterns"):
+        m5 = rg.search(full)
+        if m5:
+            break
+    tags = set(getattr(ctx, "doc_tags", None) or set())
+    life_tags = set(str(x) for x in (params.get("life_tags") or ["寿险"]))
+    is_life = bool(tags & life_tags)
+
+    def _hit_ev(m):
+        if not m:
+            return []
+        ev = ctx.anchor_quote(m.group(0), related=True)
+        return [ev] if ev else []
+
+    if m5 and not m2:
+        f.status = ST_PASS
+        f.detail = "条款约定保险金请求权诉讼时效为五年，符合《保险法》第二十六条关于人寿保险五年时效的规定。"
+        f.evidence = _hit_ev(m5)
+        f.anchor_kind = "direct" if f.evidence else ""
+        f.confidence = 0.8
+        return
+    if not m2 and not m5:
+        f.status = ST_PASS
+        f.detail = ("条款未另行约定保险金请求权诉讼时效；依《保险法》第二十六条适用法定时效（人寿保险五年、"
+                    "其他保险二年，自知道或者应当知道保险事故发生之日起计算），未约定不构成对投保人不利。")
+        f.confidence = 0.75
+        return
+
+    ev = _hit_ev(m2)
+    if is_life:
+        f.status = ST_FAIL
+        f.detail = ("条款约定保险金请求权诉讼时效为二年，但本产品属人寿保险（" + "、".join(sorted(tags & life_tags))
+                    + "）；《保险法》第二十六条规定人寿保险的诉讼时效为五年，该约定短于法定时效，可能被认定无效。")
+        f.confidence = 0.8
+    elif tags:
+        f.status = ST_PASS
+        f.detail = ("条款约定保险金请求权诉讼时效为二年；本产品识别为「" + "、".join(sorted(tags))
+                    + "」，适用《保险法》第二十六条“人寿保险以外的其他保险”二年时效，合规。"
+                    "（若该合同含身故给付等被认定为包含人寿保险责任，时效为五年，请结合险种备案口径核对）")
+        f.confidence = 0.72
+    else:
+        f.status = ST_PASS
+        f.detail = ("条款约定保险金请求权诉讼时效为二年，与《保险法》第二十六条“人寿保险以外的其他保险”二年时效一致；"
+                    "未能自动识别险种（本文件为附加险/条款片段），如属人寿保险则应为五年，请人工核对险种后再定。")
+        f.confidence = 0.6
+    f.evidence = ev
+    f.anchor_kind = "direct" if ev else ""
 
 
 def _eval_llm(cp, params, ctx: Context, f: Finding):
@@ -1654,8 +1771,10 @@ def _eval_llm(cp, params, ctx: Context, f: Finding):
         f.confidence = 0.0
         return
     kws = params.get("retrieve") or _auto_keywords(cp)
-    context, _ = _retrieve_clauses(ctx, kws, int(params.get("max_clauses", 25)), 12000,
-                                   prompt_overhead=2600)
+    context, _picked = _retrieve_clauses(ctx, kws, int(params.get("max_clauses", 25)), 12000,
+                                         prompt_overhead=2600)
+    if getattr(ctx, "last_retrieval_partial", False):
+        f.retrieval_partial = True
     if not context:
         f.status = ST_REVIEW
         f.detail = "未检索到相关条款，请人工确认。"
@@ -1663,7 +1782,16 @@ def _eval_llm(cp, params, ctx: Context, f: Finding):
     result = ctx.llm.judge(cp, context, ctx.doc.filename)
     if not isinstance(result, dict):
         f.status = ST_REVIEW
-        f.detail = f"大模型调用失败或返回格式异常（{ctx.llm.last_error or '未知错误'}），已转为人工确认。"
+        if ctx.llm.last_error == "模型引文未通过原文回验":
+            f.llm_quote_unverified = True
+            _rej = getattr(ctx.llm, "last_rejected", None) or {}
+            _rv = str(_rej.get("verdict") or "").strip()
+            _rr = str(_rej.get("reason") or "").strip()
+            f.detail = ("大模型返回的引文未能逐字定位（已自动重试 1 次），无法自动采信，已转为人工确认。"
+                        + (f"模型参考结论：{_rv}" if _rv else "")
+                        + (f"｜{_rr[:180]}" if _rr else ""))
+        else:
+            f.detail = f"大模型调用失败或返回格式异常（{ctx.llm.last_error or '未知错误'}），已转为人工确认。"
         f.evidence = []  # 让后续关键词锚点兜底生效
         f.confidence = 0.0
         return
@@ -1709,6 +1837,8 @@ def _eval_llm(cp, params, ctx: Context, f: Finding):
         f.status = ST_REVIEW
         f.detail += "（模型未能给出可定位的原文锚点，已降级为人工确认）"
         f.anchor_kind = ""
+    if getattr(f, "retrieval_partial", False):
+        f.detail = f.detail.rstrip() + "（长文档分批检索：本条结论基于检索到的条款片段，可能未覆盖全文，请以原件核对。）"
 
 
 # --------------------------------------------------------------------- 大模型后处理
@@ -2294,6 +2424,30 @@ def _dedupe_highlight(findings: List[Finding]) -> None:
             keep.detail = (keep.detail or "") + f"（注：{'、'.join(merges)} 与本条为同一事实，已合并去重）"
 
 
+def _apply_optional_doc_gate(ctx: Context, findings: List[Finding]) -> None:
+    """附加险《利益条款》单独文本完整性门控。
+
+    国寿等公司的附加险常单独提供《利益条款》（正文援引《个人保险基本条款》但未附该基本条款），
+    犹豫期、事故通知、争议处理等通用条款载于基本条款 → 相关疑似缺失为“材料不全”，转需人工确认并提示补齐。
+    """
+    full = ctx.full
+    if "利益条款" not in full:
+        return
+    if "基本条款" not in full:
+        return
+    if "犹豫期" in full and "争议处理" in full:
+        return
+    note = ("本文件为附加险《利益条款》单独文本（正文援引《个人保险基本条款》但未附该基本条款），"
+            "犹豫期、保险事故通知、争议处理等通用条款通常载于基本条款；本次不判缺失，转需人工确认，"
+            "请补充主险条款/个人保险基本条款核对。")
+    for f in findings:
+        if f.status == ST_MISSING:
+            f.detail = note + f"（原规则结论：疑似缺失——{(f.detail or '')[:120]}）"
+            f.status = ST_REVIEW
+            f.confidence = 0.45
+            f.scope_gated = "material_full"
+
+
 def run_audit(doc: Document, clauses: List[Clause], checkpoints: List[dict],
               llm: Optional[LLMClient], use_llm: bool, *,
               ai_review: bool = False, ai_recheck_pass: bool = False, ai_advice: bool = False,
@@ -2318,6 +2472,9 @@ def run_audit(doc: Document, clauses: List[Clause], checkpoints: List[dict],
                 findings.extend(list(ex.map(lambda cp: evaluate(cp, ctx), sem_cps)))
         else:
             findings.extend(evaluate(cp, ctx) for cp in sem_cps)
+
+    # 附加险《利益条款》单独文本（未附基本条款）：缺失类要点转需人工确认（材料不全，不判缺失）
+    _apply_optional_doc_gate(ctx, findings)
 
     # 跨包同一事实去重（如通用包 GEN-001 与财产险包 PROP-005 都判免责章未显著提示）
     _dedupe_highlight(findings)

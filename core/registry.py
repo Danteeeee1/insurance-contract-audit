@@ -37,7 +37,7 @@ PACK_LABELS = {
 
 VALID_METHODS = {
     "numeric", "keyword_present", "keyword_absent", "highlight",
-    "pair_conflict", "pattern_flag", "definition_scan", "llm",
+    "pair_conflict", "pattern_flag", "definition_scan", "statute_limitation", "llm",
 }
 VALID_LEVELS = {"红线", "高", "中", "提示"}
 VALID_PACK_TYPES = {"通用", "业务"}
@@ -224,6 +224,8 @@ def validate_packs(regs: Dict[str, Regulation] = None) -> List[str]:
                 problems.append(f"{cid}: keyword_present 缺少 keywords")
             if m == "pattern_flag" and (not params.get("anchor") or not params.get("flag_patterns")):
                 problems.append(f"{cid}: pattern_flag 缺少 anchor / flag_patterns")
+            if m == "statute_limitation" and not (params.get("two_year_patterns") or params.get("five_year_patterns")):
+                problems.append(f"{cid}: statute_limitation 缺少 two_year_patterns / five_year_patterns")
             if m == "definition_scan":
                 for key in ("marker_regex", "strong_regex"):
                     if params.get(key):

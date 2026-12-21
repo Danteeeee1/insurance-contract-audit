@@ -87,6 +87,7 @@ class LLMClient:
         self.last_usage: Optional[Dict[str, Any]] = None
         self.last_cached: bool = False
         self.last_attempts: int = 0
+        self.last_rejected: Optional[Dict[str, Any]] = None  # 引文回验失败被拒的模型输出（供参考）
 
     @classmethod
     def from_config(cls, llm_cfg: Optional[Dict[str, Any]] = None, *,
@@ -239,6 +240,7 @@ class LLMClient:
         self.last_usage = out.usage
         self.last_cached = out.cached
         self.last_attempts = out.attempts
+        self.last_rejected = None
         if not out.ok:
             self.last_error = out.error or "模型调用失败"
             return None
@@ -247,6 +249,7 @@ class LLMClient:
             self.last_error = "模型输出结构不符合任务 schema"
             return None
         if accept is not None and not accept(parsed):
+            self.last_rejected = parsed
             self.last_error = "模型引文未通过原文回验"
             return None
         self.last_error = None
@@ -339,8 +342,18 @@ class LLMClient:
                 return bool(valid)
             return True
 
-        return self._call_json(system, user, task="judge", max_tokens=TASK_MAX_TOKENS["judge"],
-                               schema=_schema, accept=_accept, cache_check=_accept)
+        res = self._call_json(system, user, task="judge", max_tokens=TASK_MAX_TOKENS["judge"],
+                              schema=_schema, accept=_accept, cache_check=_accept)
+        if res is None and self.last_error == "模型引文未通过原文回验":
+            # 引文回验失败自动重试 1 次：提示模型逐字复制原文原句（宁少勿错），system 变化使缓存不命中
+            system_retry = system + (
+                "\n7. 重要：上一轮 evidence 中出现了无法在【条款原文】逐字定位的句子。本次 evidence 的每一句都必须是"
+                "【条款原文】里连续出现的原句（可整句截取，不得改写、拼接、增删字词或使用省略号）；"
+                "如无法逐字引用，请将 evidence 置为空数组并把 verdict 设为“需人工确认”。"
+            )
+            res = self._call_json(system_retry, user, task="judge", max_tokens=TASK_MAX_TOKENS["judge"],
+                                  schema=_schema, accept=_accept, cache_check=_accept)
+        return res
 
     def find_anchor(self, checkpoint: dict, context: str, doc_name: str) -> Optional[Dict]:
         """规则类/语义类要点没有可定位锚点时，让模型在候选条款中挑出最相关的原文。"""

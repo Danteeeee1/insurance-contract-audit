@@ -1,0 +1,80 @@
+# 判例样本库 v2 · 重疾类 P0/P1 修复后复核基线（golden）
+# 用法：python tools/check_golden_v2.py --records out/eval_v2_2026-12-21_p0p1/all_records.json
+# 口径：真实 DeepSeek 全功能（AI 选包/复核/反查/预审 + 内容筛选 + T3 长文档）单次运行基线。
+# 说明：LLM 少量波动（±1 条状态）属正常；本基线锁的是确定的规则结论与“误报消除/门控生效”。
+date: "2026-12-21"
+records: out/eval_v2_2026-12-21_p0p1/all_records.json
+summary:
+  总要点数: 451          # 11 份 × 41（common 26 + critical_illness 15）
+  疑似缺失: 0            # P0 前 4 → 0
+  不合规: 3              # CI-002@07（红线）、GEN-004@10（红线）、GEN-021@10（中·LLM）
+  红线不合规: 2
+  需人工确认: 112
+  通过: 326
+  不适用: 10
+rules:
+  - id: GEN-018-all-pass
+    desc: 诉讼时效规则化后，11 份均“通过”（P0 前 4 份 LLM 误判不合规）
+    check: {GEN-018: 通过}
+  - id: CI-002-short-term-na
+    desc: 1 年期“非保证续保”国泰重疾，CI-002 应判不适用（skip_if_regex_unless 修复）
+    case: V2-critic-08
+    check: {CI-002: 不适用}
+  - id: GEN-026-dist
+    desc: 等待期显著标识：通过 6 / 不适用 4（03/05/07/10 无等待期条款）/ 需人工确认 1（09 无独立标题）
+    check_status_counts: {GEN-026: {通过: 6, 不适用: 4, 需人工确认: 1}}
+  - id: GEN-025-dist
+    desc: 等待期单方终止：需人工确认 7（含 02 人保鑫享如意——扩展 pattern 后新命中）/ 通过 4
+    check_status_counts: {GEN-025: {需人工确认: 7, 通过: 4}}
+  - id: CI-015-top5
+    desc: 定义扫描输出前 5 处代表候选
+    check_detail_contains: {CI-015: "代表候选（按评分列出前"}
+cases:
+  - key: V2-critic-01
+    issue: 恶性肿瘤“经病理学检查结果明确诊断”
+    expect_any_related: [CI-011, CI-015, GEN-024]   # 至少一条为 需人工确认/不合规
+  - key: V2-critic-02
+    issue: 健康告知询问/解除权 30 日（属投保环节举证事实，无对应要点）
+    expect_any_related: [CI-011, CI-015]
+  - key: V2-critic-03
+    issue: 等待期条款未提示说明（2018版 A 款无“等待期”字样 → GEN-025/026 通过/不适用；CI-015/GEN-024 提示）
+    expect_any_related: [CI-015, GEN-024]
+  - key: V2-critic-04
+    issue: 等待期条款歧义（不利解释）
+    expect_any_related: [GEN-025, CI-015]
+  - key: V2-critic-05
+    issue: 人工耳蜗植入术定义限定
+    expect_any_related: [CI-015]
+  - key: V2-critic-06
+    issue: 180 天等待期未显著标识
+    expect_any_related: [GEN-025, GEN-026, GEN-024, CI-015]
+  - key: V2-critic-07
+    issue: 等待期免责未提示说明（另：CI-002 红线犹豫期 10 日 < 15 日，保留不合规，条款无年份→时点提示未触发）
+    expect_any_related: [CI-015, GEN-024]
+    expect_status: {CI-002: 不合规}
+  - key: V2-critic-08
+    issue: 90 天等待期免责未显著提示
+    expect_any_related: [GEN-025, CI-015]
+  - key: V2-critic-09
+    issue: 等待期 /“初次发生”隐性免责
+    expect_any_related: [GEN-025, GEN-026, GEN-024]
+  - key: V2-critic-10
+    issue: 良性脑肿瘤限定治疗方式（附：GEN-004/GEN-021 限制解除权，疑似真问题待法务复核）
+    expect_any_related: [CI-015, GEN-021, GEN-004]
+    expect_status: {GEN-004: 不合规, GEN-021: 不合规}
+  - key: V2-critic-11
+    issue: 严重 1 型糖尿病附加 3 项并发症条件
+    expect_any_related: [CI-015]
+review_items:
+  - id: R1
+    item: GEN-018 诉讼时效（01/03/05/09 原 LLM 判不合规）
+    verdict: 误报 → 已规则化（statute_limitation），11 份全通过
+  - id: R2
+    item: CI-002@07 健康无忧C 犹豫期 10 日（红线）
+    verdict: 保留不合规；条款文本无备案年度（clause_year 空），时点提示未触发 → 人工按签署时点复核
+  - id: R3
+    item: GEN-004/GEN-021@10 国寿祥瑞「特定疾病后投保人不得解除」
+    verdict: 保留不合规；疑似真问题（限制解除权），列法务复核
+  - id: R4
+    item: 疑似缺失 4（08 CI-002；10 CI-002/GEN-020/GEN-008）
+    verdict: 已消除 —— 08 变不适用（短险跳过修复）；10 三条转需人工确认（利益条款完整性门控）

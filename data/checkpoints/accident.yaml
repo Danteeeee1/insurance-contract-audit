@@ -1,23 +1,10 @@
 pack: 意外伤害保险
-version: 0.4.0
+version: 0.5.0
 updated: "2026-12-21"
 owner: 合规部
 applies_to: [意外险]
 
 checkpoints:
-
-  - id: ACC-001
-    title: 意外伤害定义四要素是否齐备
-    level: 高
-    category: 责任范围
-    method: keyword_present
-    params:
-      keywords: ["外来的", "突发的", "非本意", "非疾病"]
-      mode: all
-    requirement: 保险销售行为管理办法第十三条要求条款要素完整、文字准确、通俗易懂；意外伤害按行业通行四要件（外来的、突发的、非本意的、非疾病的）定义，缺一不可，否则责任边界不清。
-    suggestion: 在释义部分完整写入四要素定义，并列举典型除外情形（疾病、猝死、中暑、高原反应、自伤等）。
-    basis: [CLAUSE-EXAMPLES-2004, SALE-13]
-    applies_to: [意外险]
 
   - id: ACC-002
     title: 猝死是否被混入意外身故责任
@@ -83,13 +70,14 @@ checkpoints:
     applies_to: [意外险]
 
   - id: ACC-006
-    title: 意外伤害定义是否包含四要素
+    title: 意外伤害定义四要素是否齐备（含变体表述）
     level: 高
     category: 责任范围
     method: keyword_present
     params:
       keywords: ["外来的|外来", "突发的|突然的|突发", "非本意的|非本意|非故意", "非疾病的|非疾病"]
       mode: "all"
+      related_keywords: ["意外伤害", "外来的", "突发的", "非本意", "非疾病", "释义"]
     requirement: "行业通行口径与《人身保险条款存在问题示例》（保监发〔2004〕51号）第三条第24项：意外伤害为外来的、突发的、非本意的、非疾病的使身体受到伤害的客观事件，条款应明确四要素定义，并写明猝死的处理。"
     suggestion: "在释义中完整写明“外来的、突发的、非本意的、非疾病的”四要素，并明确猝死等不属于意外伤害。"
     basis: ["CLAUSE-EXAMPLES-2004", "SALE-13"]

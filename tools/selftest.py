@@ -231,10 +231,10 @@ for bf in bank_files:
     check(bf in packs, f"已装载银行要点包 {bf}")
 bank_cps = load_checkpoints([packs[f] for f in bank_files], regs)
 cnt = Counter(cid.split("-")[0] for cid in (c["id"] for c in bank_cps))
-check(cnt.get("BGEN") == 31, f"通用包 31 条（实际 {cnt.get('BGEN')}）")
-check(cnt.get("BLOAN") == 21 and cnt.get("BGUA") == 20 and cnt.get("BCC") == 21,
-      f"借款/担保/信用卡 21/20/21 条（实际 {cnt.get('BLOAN')}/{cnt.get('BGUA')}/{cnt.get('BCC')}）")
-check(len(bank_cps) == 93, f"银行要点合计 93 条（实际 {len(bank_cps)}）")
+check(cnt.get("BGEN") == 32, f"通用包 32 条（实际 {cnt.get('BGEN')}）")
+check(cnt.get("BLOAN") == 22 and cnt.get("BGUA") == 20 and cnt.get("BCC") == 21,
+      f"借款/担保/信用卡 22/20/21 条（实际 {cnt.get('BLOAN')}/{cnt.get('BGUA')}/{cnt.get('BCC')}）")
+check(len(bank_cps) == 95, f"银行要点合计 95 条（实际 {len(bank_cps)}）")
 all_problems = validate_packs(regs)
 check(not all_problems, f"全部 12 个要点包校验通过（id 唯一 / basis 无断链 / method 合法），问题 {len(all_problems)} 个")
 if all_problems:
@@ -498,9 +498,9 @@ if os.path.isdir(pub_dir):
                 check(by10.get("BGUA-001") == "不适用" and by10.get("BGUA-015") == "通过",
                       f"  抵押合同：BGUA-001 不适用、BGUA-015 通过（实际 {by10.get('BGUA-001')}/{by10.get('BGUA-015')}）")
     pm10 = {p["file"]: p for p in list_packs()}
-    check(pm10["bank_general.yaml"]["version"] == "1.1.0" and pm10["bank_loan.yaml"]["version"] == "1.1.0"
+    check(pm10["bank_general.yaml"]["version"] == "1.2.0" and pm10["bank_loan.yaml"]["version"] == "1.2.0"
           and pm10["bank_guarantee.yaml"]["version"] == "1.0.1",
-          "银行三包版本记为 v1.1.0 / v1.1.0 / v1.0.1（changelog 已追加）")
+          "银行三包版本记为 v1.2.0 / v1.2.0 / v1.0.1（changelog 已追加）")
 
 print("[用例 11] T0' 样例工厂：6 份合成 DOCX 与 manifest 一致 + 无模型基线真值 + Anchor 接口")
 import hashlib as _hashlib
@@ -842,8 +842,8 @@ class _FakeAI:
 
 # 13.1 要点包目录（供模型选包/适用性判断）
 _cat = _pack_catalog()
-check(len(_cat) == 12 and sum(len(v["checkpoints"]) for v in _cat.values()) == 212,
-      f"要点包目录 12 包 212 条（实际 {len(_cat)} 包 / {sum(len(v['checkpoints']) for v in _cat.values())} 条）")
+check(len(_cat) == 12 and sum(len(v["checkpoints"]) for v in _cat.values()) == 217,
+      f"要点包目录 12 包 217 条（实际 {len(_cat)} 包 / {sum(len(v['checkpoints']) for v in _cat.values())} 条）")
 
 # 13.2 AI 选包：纠正规则多选（车险被同时带上 property_liability）+ 跳过要点白名单校验
 _ai_doc = _Doc(filename="车险测试.pdf", page_count=2, kind="text", lines=[
@@ -1471,8 +1471,15 @@ try:
     _h17a.set_faults(bad_quote_next=1)
     _c17q = _mk17()
     _rq17 = _c17q.judge(_cp17, _ctx17, "t")
-    check(_rq17 is None and _h17a.stats()["requests"] == 1 and "引文" in (_c17q.last_error or ""),
-          "引文回验失败：不重试、不采信（judge 返回 None）")
+    check(bool(_rq17) and _h17a.stats()["requests"] == 2,
+          "引文回验失败：judge 自动重试 1 次成功（requests=2）")
+    _h17a.reset()
+    _h17a.set_faults(bad_quote=True)
+    _c17q2 = _mk17()
+    _rq172 = _c17q2.judge(_cp17, _ctx17, "t")
+    check(_rq172 is None and _h17a.stats()["requests"] == 2 and "引文" in (_c17q2.last_error or "")
+          and isinstance(getattr(_c17q2, "last_rejected", None), dict),
+          "引文回验持续失败：重试 1 次后放弃（requests=2），不采信但保留 last_rejected 参考")
 
     _h17a.reset()
     with _urllib17.urlopen(f"http://127.0.0.1:{_h17a.port}/__stats", timeout=3) as _resp17:
@@ -2010,11 +2017,11 @@ try:
         meta_extra={"packs": "通用条款合规、银行合同通用条款、银行借款合同", "version": "0.3.0、1.0.2、1.1.0"})
     _t22_docx = _DocxDoc21(_io.BytesIO(_t22_r["docx"]))
     _t22_mrows = {r.cells[0].text: r.cells[1].text for r in _t22_docx.tables[0].rows}
-    check(_t22_r["summary"]["总要点数"] == 52 and _t22_r["summary"]["不适用"] == 4
+    check(_t22_r["summary"]["总要点数"] == 54 and _t22_r["summary"]["不适用"] == 4
           and _t22_r["meta"]["packs"] == "银行合同通用条款、银行借款合同"
-          and _t22_r["meta"]["version"] == "1.1.0、1.1.0"
+          and _t22_r["meta"]["version"] == "1.2.0、1.2.0"
           and [d["file"] for d in _t22_r["packs_filtered"]] == ["common.yaml"],
-          "管线 S4-02（common+bank_general+bank_loan）：剔除保险通用包后 52 条（不适用 4），meta 重写为 bank_general+bank_loan")
+          "管线 S4-02（common+bank_general+bank_loan）：剔除保险通用包后 54 条（不适用 4），meta 重写为 bank_general+bank_loan")
     check("按内容过滤要点包" in _t22_r["md"] and "不适用保险通用包" in _t22_r["md"]
           and "按内容过滤要点包" in _t22_mrows and "通用条款合规（common.yaml）" in _t22_mrows["按内容过滤要点包"]
           and _t22_mrows["适用要点包"].startswith("银行合同通用条款、银行借款合同"),
@@ -2029,9 +2036,9 @@ try:
     check("均与文件内容不符" in _t22_raised and "通用条款合规" in _t22_raised,
           "所选要点包与内容全部不符（仅 common 审银行合同）→ 抛 ValueError 说明原因，不产出空报告")
     _t22_off = _pipeline.run_audit_file(_t22_02, _t22_only_common, use_llm=False, doc=_d22_02, content_filter=False)
-    check(_t22_off["summary"]["总要点数"] == 25 and not _t22_off["packs_filtered"]
+    check(_t22_off["summary"]["总要点数"] == 27 and not _t22_off["packs_filtered"]
           and "packs_dropped" not in _t22_off["meta"],
-          "content_filter=False 可关闭筛选（25 条 common 要点原样审查）")
+          "content_filter=False 可关闭筛选（27 条 common 要点原样审查）")
 
     # AI 选包结果同样按内容复核：误加同域但内容未体现的业务包会被剔除
     _d22_auto = load_document(os.path.join(SAMPLE, "violation_cases", "auto",
@@ -2052,8 +2059,8 @@ try:
                           "--packs", "common,bank_general,bank_loan", "--no-llm", "--out", _t22_cli],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
     check(_t22_c1.returncode == 1 and "[内容筛选]" in _t22_c1.stdout
-          and "通用条款合规（common.yaml）" in _t22_c1.stdout and "总要点 52" in _t22_c1.stdout,
-          "CLI --packs 含错域包：打印 [内容筛选] 原因，按 52 条执行（rc=1 为红线不合规门禁）")
+          and "通用条款合规（common.yaml）" in _t22_c1.stdout and "总要点 54" in _t22_c1.stdout,
+          "CLI --packs 含错域包：打印 [内容筛选] 原因，按 54 条执行（rc=1 为红线不合规门禁）")
     _t22_c2 = _sub22.run([sys.executable, os.path.join(_root22, "tools", "run_cli.py"), _t22_02,
                           "--packs", "common", "--no-llm", "--out", _t22_cli],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
@@ -2062,8 +2069,8 @@ try:
     _t22_c3 = _sub22.run([sys.executable, os.path.join(_root22, "tools", "run_cli.py"), _t22_02,
                           "--packs", "common", "--no-llm", "--no-content-filter", "--out", _t22_cli],
                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
-    check(_t22_c3.returncode == 0 and "总要点 25" in _t22_c3.stdout,
-          "CLI --no-content-filter 关闭筛选后可审查 25 条（兼容旧行为）")
+    check(_t22_c3.returncode == 0 and "总要点 27" in _t22_c3.stdout,
+          "CLI --no-content-filter 关闭筛选后可审查 27 条（兼容旧行为）")
 
     # 界面（AppTest，手动指定模式）：结果卡提示 + 仅错域包时报未完成文件
     from streamlit.testing.v1 import AppTest as _AppTest22
@@ -2076,10 +2083,10 @@ try:
         ["common.yaml", "bank_general.yaml", "bank_loan.yaml"]).run()
     [b for b in _at22.button if "DOCX 样例试跑" in b.label][0].click().run()
     _res22 = (_at22.session_state["results_by_channel"].get("docx") or [])
-    check(not _at22.exception and _res22 and _res22[0]["summary"]["总要点数"] == 52
+    check(not _at22.exception and _res22 and _res22[0]["summary"]["总要点数"] == 54
           and [d["file"] for d in _res22[0].get("packs_filtered", [])] == ["common.yaml"]
           and any("按文件内容过滤要点包" in c.value and "不适用保险通用包" in c.value for c in _at22.caption),
-          "AppTest 手动模式选 common+bank_general+bank_loan 审 S4-02：结果卡提示已按内容剔除保险通用包，结论按 52 条")
+          "AppTest 手动模式选 common+bank_general+bank_loan 审 S4-02：结果卡提示已按内容剔除保险通用包，结论按 54 条")
     [m for m in _at22.multiselect if m.label == "适用要点包"][0].set_value(["common.yaml"]).run()
     [b for b in _at22.button if "DOCX 样例试跑" in b.label][0].click().run()
     _d22_err = " ".join(df.value.to_string() for df in _at22.dataframe) if _at22.dataframe else ""
@@ -2112,8 +2119,8 @@ try:
           f"step4_e2e 离线模式：S4-02/S4-03 各四导出落盘（{len(_t23_files)} 个文件），退出码 0")
     check("expected.rule 3/3" in _t23_cp.stdout and "must_not_hit 命中 0/10" in _t23_cp.stdout
           and "[S4-03]" in _t23_cp.stdout and "高/红线问题 []" in _t23_cp.stdout
-          and "批注版：31 条批注（可锚定 31，未锚定 0）" in _t23_cp.stdout,
-          "step4_e2e 真值门禁：S4-02 expected.rule 3/3 + must_not_hit 0/10；S4-03 高/红线 0；批注 31 条（问题 3 + 需人工确认 28，默认全锚定）")
+          and "批注版：33 条批注（可锚定 33，未锚定 0）" in _t23_cp.stdout,
+          "step4_e2e 真值门禁：S4-02 expected.rule 3/3 + must_not_hit 0/10；S4-03 高/红线 0；批注 33 条（问题 3 + 需人工确认 30，默认全锚定）")
     _t23_doc = _DocxDoc21(os.path.join(_t23_out, next(
         x for x in _t23_exp if x.startswith("S4-02") and x.endswith("意见书.docx"))))
     check(any(t.rows[0].cells[0].text == "等级" for t in _t23_doc.tables)
@@ -2308,6 +2315,151 @@ _r24_ai = _ai_route24(_d24_long, _r24_cls, _Route24())
 check(((_r24_ai.evidence or {}).get("ai") or {}).get("ok") is True and _r24_ai.business_packs == ["medical"]
       and "medical.yaml" in _r24_ai.packs,
       f"AI 选包引文回验放宽：短文档全文入参 + 全文回验，3200 字之后的引文（含引号）可通过（实际 {((_r24_ai.evidence or {}).get('ai') or {}).get('ok')}/{_r24_ai.business_packs}）")
+
+
+# ===================================================================== 用例 25
+print("\n[用例 25] P0/P1 修复：短险非保证续保 / 诉讼时效规则化 / 利益条款门控 / GEN-025 扩展 / GEN-026 等待期显著标识 / 时点提示")
+from core.engine import (
+    _apply_optional_doc_gate as _gate25, Finding as _Finding25, ST_MISSING as _MS25,
+)
+
+# (1) 短险“非保证续保”不再跳过失败 → CI-002 应判不适用
+_d25_short = _mk24("一年期医疗险.pdf", [
+    "第一条 保险期间", "本合同的保险期间为一年，为非保证续保合同。",
+    "第二条 犹豫期", "自您签收本合同之日起10日内为犹豫期，您可申请解除合同。",
+])
+_f25_short = _ev24(_cps24["CI-002"], _d25_short)
+_d25_guar = _mk24("保证续保医疗险.pdf", [
+    "第一条 保险期间", "本合同的保险期间为一年，为保证续保合同，续保时费率可调整。",
+    "第二条 犹豫期", "自您签收本合同之日起10日内为犹豫期，您可申请解除合同。",
+])
+_f25_guar = _ev24(_cps24["CI-002"], _d25_guar)
+check(_f25_short.status == _NA24 and _f25_guar.status == _FL24,
+      f"CI-002 短险：非保证续保→不适用；保证续保→按 15 天判不合规（实际 {_f25_short.status}/{_f25_guar.status}）")
+
+# (2) GEN-018 诉讼时效规则化
+_d25_lim2 = _mk24("重疾条款.pdf", ["第X条 保险金请求权诉讼时效为二年，自知道或者应当知道保险事故发生之日起计算。"])
+_d25_lim5 = _mk24("寿险条款.pdf", ["第X条 保险金请求权诉讼时效为五年，自知道或者应当知道保险事故发生之日起计算。"])
+_d25_lim0 = _mk24("无时效.pdf", ["第X条 保险人按照约定给付保险金。"])
+_c25_ctx2 = _Ctx24(_d25_lim2, parse_clauses(_d25_lim2), None, False); _c25_ctx2.doc_tags = {"重疾险"}; _c25_ctx2.doc_domain = "保险"
+_c25_ctx5 = _Ctx24(_d25_lim2, parse_clauses(_d25_lim2), None, False); _c25_ctx5.doc_tags = {"寿险"}; _c25_ctx5.doc_domain = "保险"
+_f25_lim_h = _eval24(_cps24["GEN-018"], _c25_ctx2)
+_f25_lim_l = _eval24(_cps24["GEN-018"], _c25_ctx5)
+_f25_lim_5 = _ev24(_cps24["GEN-018"], _d25_lim5)
+_f25_lim_0 = _ev24(_cps24["GEN-018"], _d25_lim0)
+check(_f25_lim_h.status == _PS24 and _f25_lim_l.status == _FL24 and _f25_lim_5.status == _PS24
+      and _f25_lim_0.status == _PS24 and _f25_lim_h.method == "statute_limitation",
+      f"GEN-018 规则化：健康险约定2年→通过；寿险约定2年→不合规；约定5年/未约定→通过（实际 {_f25_lim_h.status}/{_f25_lim_l.status}/{_f25_lim_5.status}/{_f25_lim_0.status}）")
+
+# (3) 附加险《利益条款》完整性门控：疑似缺失 → 需人工确认
+_d25_yt = _mk24("附加XX重大疾病保险利益条款.pdf", [
+    "附加XX重大疾病保险利益条款", "第一条 保险合同构成", "本附加合同由保险单及所附利益条款、个人保险基本条款、现金价值表共同构成。",
+    "第二条 重大疾病", "本附加合同所指重大疾病共五十种。",
+])
+_c25_yt = _Ctx24(_d25_yt, parse_clauses(_d25_yt), None, False)
+_f25_yt = _Finding25(cid="GEN-020", title="事故通知", level="中", category="测试", status=_MS25,
+                     method="keyword_present", pack="common", detail="未检出必要内容")
+_gate25(_c25_yt, [_f25_yt])
+_f25_yt2 = _Finding25(cid="GEN-020", title="事故通知", level="中", category="测试", status=_MS25,
+                      method="keyword_present", pack="common", detail="未检出必要内容")
+_c25_ok = _mk24("主险基本条款.pdf", ["重大疾病保险条款", "犹豫期 15 日", "争议处理：协商不成的向法院起诉。"])
+_c25_okctx = _Ctx24(_c25_ok, parse_clauses(_c25_ok), None, False)
+_gate25(_c25_okctx, [_f25_yt2])
+check(_f25_yt.status == _RV24 and "利益条款" in _f25_yt.detail and _f25_yt.scope_gated == "material_full"
+      and _f25_yt2.status == _MS25,
+      f"利益条款门控：仅利益条款（缺基本条款）→ 疑似缺失转需人工确认；含犹豫期/争议处理→不门控（实际 {_f25_yt.status}/{_f25_yt2.status}）")
+
+# (4) GEN-025 pattern 扩展：按所交保险费给付 / 合同效力终止
+_f25_w1 = _ev24(_cps24["GEN-025"], _mk24("等待期按保费给.pdf", [
+    "自本合同生效之日起90日内为等待期，被保险人因疾病确诊重大疾病的，本公司按您所交保险费给付重大疾病保险金，本合同效力终止。"]))
+_f25_w2 = _ev24(_cps24["GEN-025"], _mk24("等待期继续有效.pdf", [
+    "等待期内发生保险事故的，保险人不承担保险责任，本合同继续有效。"]))
+check(_f25_w1.status == _RV24 and _f25_w1.evidence and _f25_w2.status == _PS24,
+      f"GEN-025 扩展 pattern：按所交保险费给付+合同效力终止→需人工确认；继续有效→通过（实际 {_f25_w1.status}/{_f25_w2.status}）")
+
+# (5) GEN-026 等待期显著标识
+_d25_w_plain = _mk24("等待期未加粗.pdf", ["第一条 保险责任", "保险人承担给付责任。", "2.1 等待期", "自本合同生效之日起90日内为等待期，等待期内发生保险事故的，保险人不承担保险责任。"])
+_d25_w_bold = _mk24("等待期加粗.pdf", ["第一条 保险责任", "保险人承担给付责任。", "2.1 等待期", "自本合同生效之日起90日内为等待期，等待期内发生保险事故的，保险人不承担保险责任。"])
+for _l in _d25_w_bold.lines:
+    if "等待期" in _l.text:
+        _l.bold = True
+_d25_w_none = _mk24("无等待期.pdf", ["第一条 保险责任", "保险人依照约定承担给付保险金责任。"])
+_f25_wp = _ev24(_cps24["GEN-026"], _d25_w_plain)
+_f25_wb = _ev24(_cps24["GEN-026"], _d25_w_bold)
+_f25_wn = _ev24(_cps24["GEN-026"], _d25_w_none)
+check(_f25_wp.status == _FL24 and _f25_wb.status == _PS24 and _f25_wn.status == _NA24,
+      f"GEN-026 等待期显著标识：未加粗→不合规；标题/正文加粗→通过；无等待期条款→不适用（实际 {_f25_wp.status}/{_f25_wb.status}/{_f25_wn.status}）")
+
+# (6) 新旧规时点：2015 年备案条款犹豫期 10 日 → 不直接判不合规，转需人工确认
+_d25_old = _mk24("某重疾保险条款.pdf", [
+    "某某保险〔2015〕疾病保险 001 号", "第一条 保险责任", "保险人承担给付保险金责任。",
+    "第二条 犹豫期", "自您签收本合同之日起10日内为犹豫期。",
+])
+_f25_old = _ev24(_cps24["CI-002"], _d25_old)
+_d25_new = _mk24("某重疾保险条款2023.pdf", [
+    "某某保险〔2023〕疾病保险 001 号", "第一条 保险责任", "保险人承担给付保险金责任。",
+    "第二条 犹豫期", "自您签收本合同之日起10日内为犹豫期。",
+])
+_f25_new = _ev24(_cps24["CI-002"], _d25_new)
+check(_f25_old.status == _RV24 and "时点提示" in _f25_old.detail and _f25_new.status == _FL24,
+      f"新旧规时点：〔2015〕条款犹豫期10日→需人工确认（时点提示）；〔2023〕→仍判不合规（实际 {_f25_old.status}/{_f25_new.status}）")
+
+# (7) CI-015 代表候选列出前 5 处
+_d25_def = _mk24("定义扫描.pdf", [
+    "第一条 重大疾病定义",
+] + [f"病种{i}：指被保险人达到下列状态，须满足下列至少一项条件：（1）持续至少180天后仍无法恢复；（2）本公司认可的医院确诊。（符合ICD-10分类）" for i in range(1, 7)])
+_f25_def = _ev24(_cps24["CI-015"], _d25_def)
+check(_f25_def.status == _RV24 and "代表候选（按评分列出前" in _f25_def.detail and "共检出" in _f25_def.detail,
+      f"CI-015 定义扫描：代表候选按评分列出前 5 处（实际 detail 含={'代表候选（按评分列出前' in _f25_def.detail}）")
+
+
+print("[用例 26] 要点包补充细化（新增 7 条 + 合并去重 3 组 + CIVIL-677）")
+_t26_all = load_checkpoints([packs[f] for f in packs], regs)
+_t26_byid = {c["id"]: c for c in _t26_all}
+_t26_new = ("GEN-027", "MED-018", "AUTO-011", "AUTO-012", "PROP-014", "BLOAN-022", "BGEN-032")
+_t26_gone = ("ACC-001", "AUTO-010", "PROP-009")
+check(len(_t26_all) == 217 and all(c in _t26_byid for c in _t26_new)
+      and not any(c in _t26_byid for c in _t26_gone),
+      f"要点包 217 条：新增 7 条存在、合并去重 3 条已移除（实际 {len(_t26_all)}）")
+check(all(_t26_byid[c]["basis"] for c in _t26_new if c != "AUTO-012")
+      and "CIVIL-677" in [b["id"] for b in _t26_byid["BLOAN-022"]["_basis"]]
+      and "CIVIL-677" in regs and bool(getattr(regs["CIVIL-677"], "verified", False)),
+      "新要点 basis 可解析；CIVIL-677（民法典第六百七十七条）已入法规库并标记 verified")
+_pm26 = {p["file"]: p for p in list_packs()}
+check((_pm26["common.yaml"]["version"], _pm26["accident.yaml"]["version"], _pm26["auto.yaml"]["version"],
+       _pm26["medical.yaml"]["version"], _pm26["property_liability.yaml"]["version"],
+       _pm26["bank_general.yaml"]["version"], _pm26["bank_loan.yaml"]["version"])
+      == ("0.5.0", "0.5.0", "0.3.0", "0.4.0", "0.4.0", "1.2.0", "1.2.0"),
+      "本轮改动的 7 个要点包版本号已递增（common/accident 0.5.0、auto 0.3.0、medical/property 0.4.0、bank_general/bank_loan 1.2.0）")
+check("复效" in _t26_byid["GEN-027"]["params"]["ask"] and "2 年" in _t26_byid["GEN-027"]["params"]["ask"]
+      and "保证续保" in _t26_byid["MED-018"]["params"]["ask"]
+      and "提前还款" in _t26_byid["BLOAN-022"]["params"]["ask"]
+      and "冻结" in _t26_byid["BGEN-032"]["params"]["ask"]
+      and "受让人" in _t26_byid["PROP-014"]["params"]["ask"]
+      and "保险价值" in _t26_byid["AUTO-011"]["params"]["ask"]
+      and "危险程度" in _t26_byid["AUTO-012"]["params"]["ask"],
+      "新增 7 条要点的判定任务覆盖各自核心审查点")
+check("变体" in _t26_byid["ACC-006"]["title"] and "逃逸" in _t26_byid["AUTO-004"]["params"]["ask"]
+      and "违法" in _t26_byid["AUTO-004"]["params"]["ask"]
+      and "直接向第三者" in _t26_byid["PROP-004"]["params"]["ask"]
+      and "损失补偿" in _t26_byid["PROP-003"]["title"],
+      "去重合并后：ACC-006/AUTO-004/PROP-004 覆盖被合并条目的审查点，PROP-003 收窄为损失补偿/定值保险/超额赔付")
+# 新增 LLM 要点走通“逐字引文 → 结论”链路（测试桩）
+class _L26:
+    enabled = True
+    last_error = None
+    def judge(self, cp, context, doc_name):
+        for ln in context.splitlines():
+            if "提前还款" in ln:
+                v = "不合规" if ("不予受理" in ln or "不得提前" in ln) else "合规"
+                return {"verdict": v, "reason": "测试桩按原文判定", "evidence": [ln.strip()], "suggestion": ""}
+        return {"verdict": "需人工确认", "reason": "无匹配", "evidence": [], "suggestion": ""}
+_t26_dok = _mk24("借款合同.pdf", ["借款合同", "第七条 借款人提前还款的，应提前三十日书面申请，并按提前还款金额的百分之一支付补偿金；利息按实际借款期间计算。"])
+_t26_dbad = _mk24("借款合同.pdf", ["借款合同", "第七条 借款人不得提前还款，提前还款的申请一律不予受理。"])
+_f26_ok = _eval24(_t26_byid["BLOAN-022"], _Ctx24(_t26_dok, parse_clauses(_t26_dok), _L26(), True))
+_f26_bad = _eval24(_t26_byid["BLOAN-022"], _Ctx24(_t26_dbad, parse_clauses(_t26_dbad), _L26(), True))
+check(_f26_ok.status == _PS24 and _f26_bad.status == _FL24 and _f26_bad.evidence,
+      f"BLOAN-022 经 LLM 判定：允许提前还款→通过；一律不予受理→不合规并锚定原文（实际 {_f26_ok.status}/{_f26_bad.status}）")
 
 print()
 if fails:

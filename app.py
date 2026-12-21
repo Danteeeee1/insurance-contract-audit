@@ -1347,9 +1347,9 @@ with tab_about:
 │  ├─ llm_router.py        # OpenAI 兼容多 provider 适配层（重试/fallback/json_mode 降级/缓存/预算/LLM_MOCK）
 │  └─ report.py            # 四导出：意见书 DOCX / 意见书 MD / 台账 CSV（PDF/DOCX 通用）+ 导出文件名规范 export_names
 ├─ data/
-│  ├─ regulations.yaml     # 法规依据库（132 条：保险 66 + 银行 66，全部核验）
+│  ├─ regulations.yaml     # 法规依据库（133 条，全部核验）
 │  ├─ contract_types.yaml  # 类型识别词表/阈值/域映射（法务可改）
-│  ├─ checkpoints/*.yaml   # 审查要点包（12 包共 212 条：保险 8 包 119 + 银行 4 包 93）
+│  ├─ checkpoints/*.yaml   # 审查要点包（12 包共 217 条：保险 8 包 122 + 银行 4 包 95）
 │  └─ samples/             # 内置 PDF 样例；step4/docx/ 为 6 份合成 DOCX（含 manifest 真值）
 └─ docs/法规依据索引.md      # 可交付的法规出处清单""",
         language="text",
