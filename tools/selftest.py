@@ -2461,6 +2461,161 @@ _f26_bad = _eval24(_t26_byid["BLOAN-022"], _Ctx24(_t26_dbad, parse_clauses(_t26_
 check(_f26_ok.status == _PS24 and _f26_bad.status == _FL24 and _f26_bad.evidence,
       f"BLOAN-022 经 LLM 判定：允许提前还款→通过；一律不予受理→不合规并锚定原文（实际 {_f26_ok.status}/{_f26_bad.status}）")
 
+
+print("[用例 27] 要点包治理（维护/审批/版本/历史）+ 要点提炼 + 意见匹配与批注回写")
+import shutil as _shutil27
+import tempfile as _temp27
+import csv as _csv27
+import io as _io27
+import subprocess as _sub27
+from core import pack_admin as _pa27
+from core import checkpoint_ai as _ca27
+from core import opinion_match as _om27
+from core.annotate_docx import read_comments as _rc27
+
+_root27 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_tmp27 = _temp27.mkdtemp(prefix="ia_t27_")
+try:
+    # ---- (1) 治理：基线/草稿/校验/提交/驳回/审批/历史/回滚
+    import core.registry as _reg27
+    _saved = (_pa27.PACK_DIR, _pa27.DRAFT_DIR, _pa27.HIST_DIR, _pa27.GOV_PATH, _reg27.PACK_DIR)
+    _cpdir = os.path.join(_tmp27, "checkpoints")
+    os.makedirs(_cpdir)
+    for _fn in ("common.yaml", "accident.yaml"):
+        _shutil27.copyfile(os.path.join(_root27, "data", "checkpoints", _fn), os.path.join(_cpdir, _fn))
+    _pa27.PACK_DIR = _cpdir
+    _reg27.PACK_DIR = _cpdir
+    _pa27.DRAFT_DIR = os.path.join(_tmp27, "drafts")
+    _pa27.HIST_DIR = os.path.join(_tmp27, "history")
+    _pa27.GOV_PATH = os.path.join(_tmp27, "gov.yaml")
+    _gov27 = _pa27.ensure_gov(regs)
+    check(set(_gov27["packs"].keys()) == {"common.yaml", "accident.yaml"}
+          and _pa27.pack_state("accident.yaml")["status"] == "已发布"
+          and len(_pa27.history("accident.yaml")) == 1
+          and os.path.exists(_pa27.history_path("accident.yaml", "0.5.0")),
+          "治理基线：自动为 2 个包建立已发布基线并归档版本快照")
+    _acc0 = _pa27.current_text("accident.yaml")
+    try:
+        _pa27.save_draft("accident.yaml", _acc0.replace("method: llm", "method: bad_method", 1), "测试员", "非法方法")
+        _bad27 = ""
+    except _pa27.PackValidationError as _e27:
+        _bad27 = str(_e27)
+    check("method 非法" in _bad27, f"非法草稿被拒绝保存（实际：{_bad27[:40]}）")
+    _block27 = ("  - id: ACC-014\n    title: 测试新增要点\n    level: 中\n    category: 测试\n"
+                "    method: llm\n    params:\n      ask: 测试判定任务\n      retrieve: [测试]\n"
+                "    requirement: 测试标准要求\n    suggestion: 测试修改建议\n"
+                "    basis: [SALE-13]\n    applies_to: [意外险]\n")
+    _d27 = _pa27.append_to_draft("accident.yaml", _block27, actor="测试员", note="新增测试要点", regs=regs)
+    check(_d27["version"] == "0.6.0" and _d27["status"] == "草稿"
+          and "ACC-014" in _pa27.draft_text("accident.yaml")
+          and "ACC-014" not in _pa27.current_text("accident.yaml"),
+          "保存草稿：自动升版 0.5.0→0.6.0，草稿含新要点，生效文件不变")
+    _pa27.submit_draft("accident.yaml", "测试员", "请审批", regs=regs)
+    _empty_rej27 = ""
+    try:
+        _pa27.reject_draft("accident.yaml", "审批人", "   ")
+    except ValueError as _e27:
+        _empty_rej27 = str(_e27)
+    _pa27.reject_draft("accident.yaml", "审批人", "描述需补充")
+    check("驳回必须填写审批意见" in _empty_rej27
+          and _pa27.pack_state("accident.yaml")["status"] == "已驳回"
+          and "ACC-014" not in _pa27.current_text("accident.yaml"),
+          "审批驳回：必须填写意见；驳回后草稿保留、生效版本不变")
+    _pa27.submit_draft("accident.yaml", "测试员", "已补充", regs=regs)
+    _res27 = _pa27.approve_draft("accident.yaml", reviewer="测试审批人", comment="同意发布", regs=regs)
+    _hist27 = _pa27.history("accident.yaml")
+    _appr27 = _pa27.approvals("accident.yaml")
+    check(_res27["version"] == "0.6.0" and _res27["count"] == 13
+          and "ACC-014" in _pa27.current_text("accident.yaml")
+          and [h["version"] for h in _hist27] == ["0.5.0", "0.6.0"]
+          and _appr27[-1]["status"] == "已通过" and _appr27[-1]["reviewer"] == "测试审批人",
+          "审批通过并发布：生效文件更新为 v0.6.0（13 条），旧版归档，历史/审批记录完整")
+    _diff27 = _pa27.summarize_diff(_pa27.get_history_text("accident.yaml", "0.5.0"), _pa27.current_text("accident.yaml"))
+    check(_diff27["old_count"] == 12 and _diff27["new_count"] == 13
+          and [x["id"] for x in _diff27["added"]] == ["ACC-014"] and not _diff27["removed"],
+          "历史版本对比：v0.5.0 → 当前 识别新增 ACC-014（12→13 条）")
+    _rb27 = _pa27.rollback_to("accident.yaml", "0.5.0", actor="测试员", note="回退测试", regs=regs)
+    check(_rb27["version"] == "0.7.0" and "回滚至 v0.5.0" in _rb27["note"]
+          and "ACC-014" not in (_pa27.draft_text("accident.yaml") or ""),
+          "回滚：从历史 v0.5.0 生成新草稿 v0.7.0（需审批后生效）")
+    _pa27.discard_draft("accident.yaml")
+    check(_pa27.draft_text("accident.yaml") is None and _pa27.pack_state("accident.yaml")["status"] == "已发布",
+          "放弃草稿后状态复位为已发布，生效版本仍为 v0.6.0")
+
+    # ---- (2) 要点提炼：模型草案校验 + 追加草稿
+    _src27 = "保险公司应当对免除保险人责任的条款作出足以引起投保人注意的提示，并作出明确说明；未作提示或者明确说明的，该条款不产生效力。"
+    class _FakeExtract27:
+        enabled = True
+        last_error = None
+        def identity(self): return "fake-extract"
+        def extract_checkpoints(self, system, user, source):
+            return {"checkpoints": [
+                {"title": "免责条款是否显著提示并明确说明", "level": "高", "category": "条款效力", "method": "llm",
+                 "params": {"ask": "核对免责条款是否显著提示并明确说明", "retrieve": ["责任免除", "提示", "明确说明"]},
+                 "requirement": "保险法第十七条第二款要求对免责条款提示并明确说明。",
+                 "suggestion": "对免责条款加粗提示并在投保单中明确说明、留存签章记录。",
+                 "basis": ["LAW-INS-17"], "applies_to": ["通用"],
+                 "evidence": ["对免除保险人责任的条款作出足以引起投保人注意的提示"], "rationale": "对齐提示说明义务"},
+                {"title": "编造引文要点", "level": "高", "category": "x", "method": "llm", "params": {"ask": "x"},
+                 "requirement": "r", "suggestion": "s", "basis": ["LAW-INS-17"], "applies_to": ["通用"],
+                 "evidence": ["原文中不存在的句子"], "rationale": ""},
+            ]}
+    _ex27 = _ca27.extract_checkpoints(_FakeExtract27(), _src27, ["LAW-INS-17"], "common.yaml", regs, max_items=2)
+    _yml27 = _ca27.render_draft_yaml(_ex27["drafts"])
+    _d27b = _pa27.append_to_draft("common.yaml", _yml27, actor="AI提炼", note="提炼测试", regs=regs)
+    check(len(_ex27["drafts"]) == 1 and _ex27["drafts"][0]["id"] == "GEN-028"
+          and _ex27["drafts"][0]["basis"] == ["LAW-INS-17"]
+          and _ex27["rejected"] and "引文未能逐字回验" in _ex27["rejected"][0]["reason"]
+          and "GEN-028" in (_pa27.draft_text("common.yaml") or "") and _d27b["version"] == "0.6.0",
+          "要点提炼：合法草案编号 GEN-028 并入草稿通过校验；编造引文草案被拒绝")
+    _pa27.discard_draft("common.yaml")
+finally:
+    _pa27.PACK_DIR, _pa27.DRAFT_DIR, _pa27.HIST_DIR, _pa27.GOV_PATH, _reg27.PACK_DIR = _saved
+
+# ---- (3) 意见匹配 + 批注回写
+_d27m = _mk24("借款合同.pdf", [
+    "第四条 借款利率按贷款市场报价利率加收计算，罚息利率为借款利率上浮50%。",
+    "第七条 借款人申请提前还款，应符合贷款人相关条件，并支付提前还款补偿金。",
+    "第十条 贷款人有权向借款人及其亲友催收欠款。",
+])
+_ms27 = _om27.match_opinions(["罚息利率上浮50%过高，应说明计算方式", "提前还款条件与补偿金约定不明确",
+                              "催收条款约定向亲友催收不合规", "这条意见和合同完全无关"], _d27m)
+_fd27 = _om27.findings_from_matches(_ms27)
+check([m["matched"] for m in _ms27] == [True, True, True, False]
+      and "第四条" in _ms27[0]["clause"] and "提前还款" in _ms27[1]["snippet"]
+      and "亲友催收" in _ms27[2]["snippet"] and _ms27[3]["reason"]
+      and [f.cid for f in _fd27] == ["OP-01", "OP-02", "OP-03"]
+      and all(f.status == _RV24 and f.evidence for f in _fd27),
+      "意见匹配：3 条命中对应条款/原文行、无关意见不误配；转 Finding 带锚点（OP-01..03）")
+_s402_27 = os.path.join(_root27, "data", "samples", "step4", "docx", "S4-02_个人借款合同_已知问题版.docx")
+_ms27b = _om27.match_opinions(["催收条款约定向借款人的亲友催收欠款", "默认勾选方式订立合同", "直接扣划客户账户资金未授权"], path=_s402_27)
+_ann27 = _om27.annotate_matched(_s402_27, _ms27b)
+_cm27 = _rc27(_ann27["data"])
+check(all(m["matched"] for m in _ms27b) and _ann27["kind"] == "docx" and _ann27["n"] == 3
+      and len(_cm27) == 3 and any("外部意见" in c["text"] for c in _cm27),
+      "批注回写：S4-02 DOCX 3 条外部意见全部匹配并写入 3 条标准 Word 批注")
+
+# ---- (4) 交付物清单导出 + 治理 CLI + 界面渲染
+_out27 = os.path.join(_tmp27, "交付物.csv")
+_cp27 = _sub27.run([sys.executable, os.path.join(_root27, "tools", "export_deliverables.py"), "--out", _out27],
+                   capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root27)
+_rows27 = list(_csv27.DictReader(_io27.open(_out27, encoding="utf-8-sig"))) if os.path.exists(_out27) else []
+_need27 = ("审查要点", "标准要求", "审查方法", "修改建议", "依据", "风险等级")
+check(_cp27.returncode == 0 and len(_rows27) == 217
+      and all(all(str(r.get(k, "")).strip() for k in _need27) for r in _rows27),
+      "交付物清单 CSV：217 条要点六项必填字段（要点/标准要求/方法/修改建议/依据/风险等级）无空缺")
+_cp27b = _sub27.run([sys.executable, os.path.join(_root27, "tools", "pack_admin_cli.py"), "list"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root27)
+check(_cp27b.returncode == 0 and "common.yaml" in _cp27b.stdout and "已发布" in _cp27b.stdout,
+      "治理 CLI（pack_admin_cli.py list）：列出 12 包治理状态")
+from streamlit.testing.v1 import AppTest as _AT27
+_at27 = _AT27.from_file(os.path.join(_root27, "app.py"), default_timeout=240)
+_at27.run()
+_tl27 = [t.label for t in _at27.tabs]
+check(not _at27.exception and all(x in _tl27 for x in ("要点包", "意见匹配", "维护与审批", "版本历史", "AI 要点提炼")),
+      f"界面新增页签渲染无异常（页签：{_tl27[:8]}…）")
+_shutil27.rmtree(_tmp27, ignore_errors=True)
+
 print()
 if fails:
     print(f"自测失败 {len(fails)} 项：")

@@ -128,7 +128,8 @@ B 通道面对的是监管最高发的风险点：**隐瞒限制条件、夸大�
 | --- | --- |
 | 审查结果 | 上传/样例 → 指标卡（红线不合规、不合规、疑似缺失、需人工确认、通过）→ 逐条展开：问题说明 / 原文锚点 / 依据原文 / 修改建议 → **四导出按钮**：①意见书 DOCX ②意见书 Markdown ③审查台账 CSV ④批注版 PDF（DOCX 通道为批注版 DOCX）；可核对 OCR 识别文本与条款切分结果 |
 | 法规依据索引 | 按业务/险种、关键词检索 133 条依据，含条文原文、发文机关、文号、施行日期、核验状态、官网链接（银行条目可直接点回官方原文） |
-| 要点包 | 查看 12 个要点包 217 条要点（含领域、类型、版本、状态、方法、依据），支持下载 YAML 维护 |
+| 要点包 | 查看 12 个要点包 217 条要点（含领域、类型、版本、状态、方法、依据、标准要求、修改建议）；**维护与审批**（YAML 草稿编辑/校验/保存、提交审批、通过发布/驳回）、**版本历史**（快照/差异/下载/回滚草稿/审批记录）、**AI 要点提炼**（法规原文→要点草案→追加草稿） |
+| 意见匹配 | 上传 PDF/DOCX 原件 + 每行一条审查意见 → 匹配到条款原文行 → 生成批注版副本（PDF 框选便签 / DOCX 标准批注；原件不改） |
 | 销售口径核查 | 粘贴业务员话术 → 逐条四分类比对条款，标风险等级与处理建议 |
 | 使用说明 | 方法说明、已知边界、目录结构 |
 
@@ -195,12 +196,15 @@ insurance_audit/
 ├─ data/
 │  ├─ regulations.yaml        # 法规依据库 133 条（全部 verified）
 │  ├─ checkpoints/*.yaml      # 12 个要点包 217 条（保险 8 包 122 + 银行 4 包 95，银行包为 schema v2）
+│  ├─ pack_governance.yaml    # 要点包治理台账（生效版本/草稿状态/历史/审批记录）
+│  ├─ checkpoints_history/    # 各包历史版本快照（按 <pack>/<version>.yaml 归档）
+│  ├─ pack_drafts/            # 要点包草稿（运行时生成，不直接影响生效版本）
 │  └─ samples/                # 样例合同 + 生成脚本：violation_cases/(11 类×2 判例原条款+manifest) / long_violation_cases/(4 份长条款+manifest) / pdf2docx/(51 份转换 DOCX) / real_cases / public_contracts / step4/docx
 ├─ tools/
 │  ├─ run_cli.py              # 命令行批处理（可集成到现有审查流程）
 │  ├─ check_env.py            # 环境体检：解释器/依赖/端口/资源逐项诊断
 │  ├─ stop_server.py          # 停止服务（先校验进程身份，避免误杀）
-│  ├─ selftest.py             # 回归自测（26 组用例 349 项断言：PDF 样例 + 6 份 DOCX 样例 + 锚点/管线/通道分离 + AI 增强/精度提升/API 连接测试 + OCR 防卡死 + T4' 路由 + T2 批注 DOCX + PDF→DOCX 转换 + T3 长文档预算 + T5 四导出与界面 + 内容筛选要点包 + T6 全链路联调 + P0/P1 治理与报告闭环 + v2 批测 P0/P1 修复 + 要点包补充细化，含 OCR 用例）
+│  ├─ selftest.py             # 回归自测（27 组用例 363 项断言：PDF 样例 + 6 份 DOCX 样例 + 锚点/管线/通道分离 + AI 增强/精度提升/API 连接测试 + OCR 防卡死 + T4' 路由 + T2 批注 DOCX + PDF→DOCX 转换 + T3 长文档预算 + T5 四导出与界面 + 内容筛选要点包 + T6 全链路联调 + P0/P1 治理与报告闭环 + v2 批测 P0/P1 修复 + 要点包补充细化 + 要点包治理/要点提炼/意见匹配与批注回写，含 OCR 用例）
 │  ├─ ocr_selftest.py         # OCR 健康自检（真实引擎）：线程调优、单页耗时/CPU、渲染上限、图片原像素、超时短路、3 页进度
 │  ├─ mock_openai_server.py   # OpenAI 兼容 mock server（仅 127.0.0.1）：确定性 JSON + /__stats /__config 故障注入 /__reset
 │  ├─ llm_smoke.py            # OpenAI 端点三步冒烟（连通/JSON 能力/任务样例；--mock 自启 mock，不打印 Key）
@@ -213,6 +217,10 @@ insurance_audit/
 │  ├─ eval_real_cases.py     # 真实案例全量自测：判例/长条款/处罚/银行案例/真实条款/公开合同，真实 LLM 全功能，落盘 records JSON
 │  ├─ eval_v2.py             # v2 判例样本库（violation_cases_v2）真实 LLM 全功能自测（复用 eval_real_cases.process）
 │  ├─ check_golden_v2.py     # v2 重疾 golden 基线校验（data/golden/v2_critical_illness_review.yaml）
+│  ├─ pack_admin_cli.py     # 要点包治理 CLI：list/history/save-draft/submit/approve/reject/discard/rollback
+│  ├─ extract_checkpoints.py # 审查要点提炼 CLI：法规/监管原文 → 模型草案（引文回验）→ YAML/追加草稿
+│  ├─ match_opinions.py     # 意见匹配与批注回写 CLI：意见文本 → 条款原文行 → 批注版 PDF/DOCX
+│  ├─ export_deliverables.py # 导出要点包交付物清单 CSV（217 条 × 要点/标准要求/方法/修改建议/依据/风险等级）
 │  ├─ collect/               # 判例样本采集工具（360 搜索 → 正文抽取 → 条款 PDF 搜索/下载校验；见 collect/README.md）
 │  ├─ make_intro_pdf.py       # 生成项目简介 PDF（数据实时读 YAML，5 页 A4）
 │  ├─ make_review_pdf.py      # 生成法规依据库待复核清单 PDF（实时筛 verified=false）
@@ -241,6 +249,10 @@ insurance_audit/
    ├─ 判例样本库扩充与重疾类批测报告_2026-12-21.md # v2 判例样本库首批（重疾 11 份）真实 LLM 批测 + 缺陷清单 + 改进方案
    ├─ P0P1修复与复测报告_2026-12-21.md     # 上轮 P0/P1 修复：5+5 项落地 + 同批复测（疑似缺失 4→0、不合规 7→3、GEN-018 误报 4→0）
    ├─ 要点包补充细化记录_2026-12-21.md     # 要点 213→217：新增 7 条（复效/保证续保/保额价值/车辆转让/标的转让/提前还款/单方冻结）+ 合并去重 3 组 + 法规增 CIVIL-677
+   ├─ 课题交付物清单与说明_2026-12-21.md   # 三项课题交付物逐条对照（工具/要点包/模型能力）+ 验证记录 + 交付文件清单
+   ├─ 要点包交付物清单_2026-12-21.csv      # 217 条要点 × 六项交付字段 + 治理/审批/适用对象（Excel 可开）
+   ├─ 要点包总结_2026-12-21.md             # 12 包 217 条结构化总结（规模/分布/逐包重点/演进/治理与维护）
+   ├─ 系统技术文档_v2.0.md                 # 系统技术文档（架构/模块/流程/算法/治理/模型能力/部署/边界）
    ├─ 判例争点命中表_2026-12-21.csv / 真实案例标注核验明细_2026-12-21.csv / 法规引用核验表_2026-12-21.csv
    ├─ 银行合同经典问题案例_10例.md          # 10 个真实案例（判例/通报/罚单）+ 要点映射 + v1.1 缺口清单（原文 PDF 见 data/samples/bank_cases/）
    ├─ 银行合同案例10例与第四步MVP细化方案_v1.0.pdf # 上两份文档的 PDF 版（7 页）
@@ -294,6 +306,8 @@ insurance_audit/
 17. **v2 批测 P0/P1 修复（2026-12-21）**：按 `docs/判例样本库扩充与重疾类批测报告_2026-12-21.md` §5 完成 P0（5 项）+ P1（5 项）。**P0**：① `skip_if_regex_unless` 负向后顾 `(?<![不非])保证续保`（CI-002/CI-008/medical），1 年期“非保证续保”国泰重疾 CI-002 由疑似缺失→不适用；② GEN-018 诉讼时效规则化：新增 `statute_limitation` 方法（`_eval_statute_limitation`，2 年/5 年正则 + `doc_tags` 含“寿险”→5 年），11 份全部通过（原 4 条 LLM 误报消除）；③ 附加险《利益条款》完整性门控 `_apply_optional_doc_gate`（含「利益条款」+「基本条款」但无「犹豫期」/「争议处理」→ 疑似缺失转需人工确认），国寿祥瑞 3 条疑似缺失→0；④ `llm.judge` 引文回验失败自动重试 1 次 + `last_rejected`，engine 写 `llm_quote_unverified` 并保留“模型参考结论”，回验失败 4→2；⑤ GEN-025 `flag_patterns` 扩充（合同效力终止 / 按所交保费给付 / 退还保费等），需人工确认 6→7（02 人保新命中）。**P1**：⑥ common 新增 **GEN-026**「等待期条款是否以显著方式提示」（`highlight`，缺等待期→不适用；`_eval_highlight` 文案泛化 + `missing_status`），要点 212→**213**；⑦ CI-015 定义扫描列出前 5 候选；⑧ T3 长文档 `retrieval_partial` 标记（`_retrieve_clauses` 覆盖统计 + detail 提示，116 条）；⑨ 新旧规时点 `_detect_clause_year` + `params.rule_effective_year`（CI-002=2019，备案年度更早→不合规降需人工确认并注时点）；⑩ `data/golden/v2_critical_illness_review.yaml` + `tools/check_golden_v2.py`（38/38）。复测（真实 DeepSeek，`out/eval_v2_2026-12-21_p0p1`）：451 要点 → 通过 326 / 需人工 112 / **不合规 3（红线 2）** / **疑似缺失 0** / 不适用 10，批注 115，138.0s。自测新增用例 25 → **25 组 343 项全过**；`validate_packs` 0 问题。**P2（其余 10 类每类 10 份）未完成**（判例匿名化 + 条款匹配耗时，工具与路径已在 `tools/collect/` 与报告 §6 备好）。报告 `docs/P0P1修复与复测报告_2026-12-21.md`。
 
 18. **要点包补充细化（2026-12-21）**：新增 7 条（要点 213→**217**）：`GEN-027` 合同效力中止与复效（保险法 36/37 条）、`MED-018` 保证续保期间不得减少责任/增加免责（健康保险管理办法 21 条）、`AUTO-011` 保险金额与保险价值/超额与不足额（保险法 55 条）、`AUTO-012` 车辆转让/改装/使用性质变更的通知与后果（保险法 49/52 条）、`PROP-014` 保险标的转让承继/通知/效力（保险法 49 条）、`BLOAN-022` 提前还款条件/补偿金/计息（民法典 677 条，法规库 132→**133** 条）、`BGEN-032` 单方中止服务/冻结账户/限制功能的条件、通知与救济（消保办法 21/28 条）。**合并去重 3 组**：ACC-001→ACC-006、AUTO-010→AUTO-004、PROP-009→PROP-004；**PROP-003** 由“重复保险”收窄为“损失补偿原则/定值保险/超额赔付”。版本：`common`/`accident` v0.5.0、`auto` v0.3.0、`medical`/`property_liability` v0.4.0、`bank_general`/`bank_loan` v1.2.0。真实 DeepSeek 抽测（车险/医疗/财产一切险/住房贷款）：`AUTO-011/012`、`PROP-014`、`MED-018`、`BLOAN-022`、`BGEN-032` 均给出一致可定位结论（如 BLOAN-022 发现提前还款条款为空白模板、BGEN-032 发现“贷款人认为可能…”兜底授权）；v2 重疾 11 份复测 462 点 → 通过 330 / 需人工 119 / 不合规 3（红线 2）/ 疑似缺失 0，无不回归；`golden` 38/38。自测新增用例 26 → **26 组 349 项全过**；`step4_e2e` 离线 S4-02 54 点、批注 33 条。报告 `docs/要点包补充细化记录_2026-12-21.md`。
+
+19. **课题交付物补齐（2026-12-21）**：按课题交付物三项要求完成。**(1) 工具**：新增要点包治理（`core/pack_admin.py` + 界面「要点包 → 维护与审批/版本历史」+ `tools/pack_admin_cli.py`）：草稿编辑（`data/pack_drafts/`，不影响生效版）→ 校验 → 提交审批 → 审批通过发布/驳回（驳回必填意见）→ 历史快照归档（`data/checkpoints_history/<pack>/<ver>.yaml`）→ 版本差异对比/回滚草稿/审批记录，台账 `data/pack_governance.yaml`；首次运行自动为 12 包建立基线（12 个快照）。**(2) 要点包**：`tools/export_deliverables.py` 导出 `docs/要点包交付物清单_2026-12-21.csv`（217 行，审查要点/标准要求/审查方法/修改建议/依据/风险等级六项空缺均为 0）。**(3) 模型能力**：`core/checkpoint_ai.py` + `LLMClient.extract_checkpoints`（`tools/extract_checkpoints.py`、界面「AI 要点提炼」：法规原文→要点草案，逐字引文回验/方法参数校验/自动编号 GEN-028/追加草稿待审批，mock 实测编造引文被拒）；`core/opinion_match.py`（`tools/match_opinions.py`、界面「意见匹配」：意见→条款/原文行匹配→批注回写，S4-02 3 条意见全部命中并写入 3 条 Word 批注）。界面扩为 6 个主页面签。自测新增用例 27（14 项）→ **27 组 363 项全过**；`validate_packs` 0 问题；mock 全链路验证要点提炼。交付说明 `docs/课题交付物清单与说明_2026-12-21.md`；技术文档与要点包总结同步更新。
 
 ## 八、下一步（按优先级）
 

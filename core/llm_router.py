@@ -46,6 +46,7 @@ TASK_MAX_TOKENS = {
     "route_packs": 1200,
     "review_findings": 1600,
     "advice": 1000,
+    "extract_checkpoints": 2200,
     "default": 1200,
 }
 

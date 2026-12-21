@@ -483,3 +483,37 @@ class LLMClient:
         return self._call_json(system, user, task="compare_claims",
                                max_tokens=TASK_MAX_TOKENS["compare_claims"],
                                schema=_schema, accept=_accept, cache_check=_quote_ok)
+
+    def extract_checkpoints(self, system: str, user: str, source_text: str) -> Optional[Dict]:
+        """审查要点提炼：从法规/监管条文提炼要点草案（evidence 必须逐字来自给定原文）。"""
+        def _schema(p: Any) -> bool:
+            if not isinstance(p, dict):
+                return False
+            cps = p.get("checkpoints")
+            if not isinstance(cps, list) or not (1 <= len(cps) <= 5):
+                return False
+            for c in cps:
+                if not isinstance(c, dict):
+                    return False
+                for k in ("title", "requirement", "suggestion", "method", "level"):
+                    if not isinstance(c.get(k), str) or not c.get(k).strip():
+                        return False
+                if not isinstance(c.get("params"), dict):
+                    return False
+                ev = c.get("evidence")
+                if not (isinstance(ev, list) and 1 <= len(ev) <= 3 and all(isinstance(x, str) and x.strip() for x in ev)):
+                    return False
+            return True
+
+        def _accept(p: Any) -> bool:
+            if not _schema(p):
+                return False
+            for c in p["checkpoints"]:
+                for q in c.get("evidence") or []:
+                    if not quote_in_text(q, source_text):
+                        return False
+            return True
+
+        return self._call_json(system, user, task="extract_checkpoints",
+                               max_tokens=TASK_MAX_TOKENS["extract_checkpoints"],
+                               schema=_schema, accept=_accept, cache_check=_accept)

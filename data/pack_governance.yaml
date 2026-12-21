@@ -1,0 +1,268 @@
+meta:
+  version: 1
+  updated: '2026-12-21'
+packs:
+  accident.yaml:
+    published_version: 0.5.0
+    published_sha: 6fa4fd41fd3dbe357de921aed26b465c6b6a2913a72cd27014615c965531f787
+    status: 已发布
+    draft: null
+    history:
+    - version: 0.5.0
+      date: '2026-12-21'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: 6fa4fd41fd3dbe357de921aed26b465c6b6a2913a72cd27014615c965531f787
+      count: 12
+      file: checkpoints_history/accident/0.5.0.yaml
+    approvals:
+    - version: 0.5.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-21'
+      reviewer: 合规部
+      reviewed_at: '2026-12-21'
+      comment: 初始基线（迁移建立）
+  annuity.yaml:
+    published_version: 0.2.0
+    published_sha: e0681d0ff5841e03f37a245a52d6b77d6f3f4076fe7d2d1acf0cb7d6d4da6ddd
+    status: 已发布
+    draft: null
+    history:
+    - version: 0.2.0
+      date: '2026-12-16'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: e0681d0ff5841e03f37a245a52d6b77d6f3f4076fe7d2d1acf0cb7d6d4da6ddd
+      count: 12
+      file: checkpoints_history/annuity/0.2.0.yaml
+    approvals:
+    - version: 0.2.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-16'
+      reviewer: 合规部
+      reviewed_at: '2026-12-16'
+      comment: 初始基线（迁移建立）
+  auto.yaml:
+    published_version: 0.3.0
+    published_sha: 52a5cf904c8dfdfd353ec0fc977dbd0be87add0d24d63aa7b3f1340d00f9b5ca
+    status: 已发布
+    draft: null
+    history:
+    - version: 0.3.0
+      date: '2026-12-21'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: 52a5cf904c8dfdfd353ec0fc977dbd0be87add0d24d63aa7b3f1340d00f9b5ca
+      count: 11
+      file: checkpoints_history/auto/0.3.0.yaml
+    approvals:
+    - version: 0.3.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-21'
+      reviewer: 合规部
+      reviewed_at: '2026-12-21'
+      comment: 初始基线（迁移建立）
+  bank_creditcard.yaml:
+    published_version: 1.1.0
+    published_sha: be60a2f48bef4972d661bcf04a3f6021dbdec35c287a4a68b28b2e9d79925fb0
+    status: 已发布
+    draft: null
+    history:
+    - version: 1.1.0
+      date: '2026-12-19'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: be60a2f48bef4972d661bcf04a3f6021dbdec35c287a4a68b28b2e9d79925fb0
+      count: 21
+      file: checkpoints_history/bank_creditcard/1.1.0.yaml
+    approvals:
+    - version: 1.1.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-19'
+      reviewer: 合规部
+      reviewed_at: '2026-12-19'
+      comment: 初始基线（迁移建立）
+  bank_general.yaml:
+    published_version: 1.2.0
+    published_sha: 3c59c26253818c2a6c6561d976a822789c36f5526a6de21dafa260c8538d91b6
+    status: 已发布
+    draft: null
+    history:
+    - version: 1.2.0
+      date: '2026-12-21'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: 3c59c26253818c2a6c6561d976a822789c36f5526a6de21dafa260c8538d91b6
+      count: 32
+      file: checkpoints_history/bank_general/1.2.0.yaml
+    approvals:
+    - version: 1.2.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-21'
+      reviewer: 合规部
+      reviewed_at: '2026-12-21'
+      comment: 初始基线（迁移建立）
+  bank_guarantee.yaml:
+    published_version: 1.0.1
+    published_sha: 9805c5820f117deae639fc4f072bfb5ac6353694fd464790c55e4ec78bde1e54
+    status: 已发布
+    draft: null
+    history:
+    - version: 1.0.1
+      date: '2026-12-18'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: 9805c5820f117deae639fc4f072bfb5ac6353694fd464790c55e4ec78bde1e54
+      count: 20
+      file: checkpoints_history/bank_guarantee/1.0.1.yaml
+    approvals:
+    - version: 1.0.1
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-18'
+      reviewer: 合规部
+      reviewed_at: '2026-12-18'
+      comment: 初始基线（迁移建立）
+  bank_loan.yaml:
+    published_version: 1.2.0
+    published_sha: d3d9286e9646ac23dec8dbf3af67ca60a830918e9ce47e8464559d83d7aa42ab
+    status: 已发布
+    draft: null
+    history:
+    - version: 1.2.0
+      date: '2026-12-21'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: d3d9286e9646ac23dec8dbf3af67ca60a830918e9ce47e8464559d83d7aa42ab
+      count: 22
+      file: checkpoints_history/bank_loan/1.2.0.yaml
+    approvals:
+    - version: 1.2.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-21'
+      reviewer: 合规部
+      reviewed_at: '2026-12-21'
+      comment: 初始基线（迁移建立）
+  common.yaml:
+    published_version: 0.5.0
+    published_sha: 44513d3ad29a9924a4a1a2a9cbd1d41783dc39e16f7689ba7f28e2fdb61e2517
+    status: 已发布
+    draft: null
+    history:
+    - version: 0.5.0
+      date: '2026-12-21'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: 44513d3ad29a9924a4a1a2a9cbd1d41783dc39e16f7689ba7f28e2fdb61e2517
+      count: 27
+      file: checkpoints_history/common/0.5.0.yaml
+    approvals:
+    - version: 0.5.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-21'
+      reviewer: 合规部
+      reviewed_at: '2026-12-21'
+      comment: 初始基线（迁移建立）
+  critical_illness.yaml:
+    published_version: 0.3.0
+    published_sha: 8ad692f3b17e470016146e414c837c6d7ceab988db4c6daffc018c7fd54ff37e
+    status: 已发布
+    draft: null
+    history:
+    - version: 0.3.0
+      date: '2026-12-21'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: 8ad692f3b17e470016146e414c837c6d7ceab988db4c6daffc018c7fd54ff37e
+      count: 15
+      file: checkpoints_history/critical_illness/0.3.0.yaml
+    approvals:
+    - version: 0.3.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-21'
+      reviewer: 合规部
+      reviewed_at: '2026-12-21'
+      comment: 初始基线（迁移建立）
+  life.yaml:
+    published_version: 0.3.1
+    published_sha: f111544ce6b802f2a1b9f5bd9fd7ad37a611036a5c1570bd66d0a0161062f81f
+    status: 已发布
+    draft: null
+    history:
+    - version: 0.3.1
+      date: '2026-12-21'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: f111544ce6b802f2a1b9f5bd9fd7ad37a611036a5c1570bd66d0a0161062f81f
+      count: 14
+      file: checkpoints_history/life/0.3.1.yaml
+    approvals:
+    - version: 0.3.1
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-21'
+      reviewer: 合规部
+      reviewed_at: '2026-12-21'
+      comment: 初始基线（迁移建立）
+  medical.yaml:
+    published_version: 0.4.0
+    published_sha: 81cbfe5f680dad0935b345b62938ad49640f328a6b479bdc05a38ea2096d1cee
+    status: 已发布
+    draft: null
+    history:
+    - version: 0.4.0
+      date: '2026-12-21'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: 81cbfe5f680dad0935b345b62938ad49640f328a6b479bdc05a38ea2096d1cee
+      count: 18
+      file: checkpoints_history/medical/0.4.0.yaml
+    approvals:
+    - version: 0.4.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-21'
+      reviewer: 合规部
+      reviewed_at: '2026-12-21'
+      comment: 初始基线（迁移建立）
+  property_liability.yaml:
+    published_version: 0.4.0
+    published_sha: 8ba8cc88fd6cbbe8f10f4fdebeb4dab63293fd5de1337ea7252f2ba9ea914df5
+    status: 已发布
+    draft: null
+    history:
+    - version: 0.4.0
+      date: '2026-12-21'
+      actor: 系统迁移
+      action: 基线归档
+      note: 要点包治理功能上线时建立基线
+      sha256: 8ba8cc88fd6cbbe8f10f4fdebeb4dab63293fd5de1337ea7252f2ba9ea914df5
+      count: 13
+      file: checkpoints_history/property_liability/0.4.0.yaml
+    approvals:
+    - version: 0.4.0
+      status: 已通过
+      submitted_by: 系统迁移
+      submitted_at: '2026-12-21'
+      reviewer: 合规部
+      reviewed_at: '2026-12-21'
+      comment: 初始基线（迁移建立）

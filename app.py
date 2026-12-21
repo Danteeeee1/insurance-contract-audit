@@ -30,6 +30,9 @@ from core.pipeline import (
 )
 from core.registry import DATA_DIR, list_packs, load_checkpoints, load_regulations
 from core import report as report_mod
+from core import pack_admin as pack_admin_mod
+from core import checkpoint_ai as checkpoint_ai_mod
+from core import opinion_match as opinion_match_mod
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.yaml")
@@ -520,8 +523,8 @@ with st.sidebar:
     st.caption("解析、OCR、规则判定均在本机完成，断网可用。")
 
 # ---------------------------------------------------------------------- tabs
-tab_run, tab_reg, tab_pack, tab_claim, tab_about = st.tabs(
-    ["审查结果", "法规依据索引", "要点包", "销售口径核查", "使用说明"]
+tab_run, tab_reg, tab_pack, tab_opinion, tab_claim, tab_about = st.tabs(
+    ["审查结果", "法规依据索引", "要点包", "意见匹配", "销售口径核查", "使用说明"]
 )
 
 # =============================================================== 审查结果
@@ -1164,38 +1167,292 @@ with tab_reg:
 # =============================================================== 要点包
 with tab_pack:
     st.markdown("### 审查要点包")
-    st.caption("要点包是审查能力的载体：每条要点包含标准要求、审查方法、修改建议、依据与风险等级。")
-    pack_rows = []
-    for p in packs:
-        pack_rows.append({"要点包": p["label"], "领域": p["domain"], "类型": p["pack_type"],
-                          "版本": p["version"], "状态": p["status"], "要点数": p["count"],
-                          "适用": "、".join(p["applies_to"]) or "通用"})
-    st.dataframe(pd.DataFrame(pack_rows), use_container_width=True, hide_index=True)
+    st.caption("要点包是审查能力的载体：每条要点包含审查要点、标准要求、审查方法、修改建议、依据与风险等级；"
+               "支持草稿维护、提交审批、审批发布/驳回、版本归档与历史查询（审批通过才对外生效）。")
+    _gov = pack_admin_mod.ensure_gov(_regs())
+    _ov = pack_admin_mod.overview()
+    _pack_rows = [{
+        "要点包": p["label"], "文件": p["file"], "领域": p["domain"], "类型": p["pack_type"],
+        "生效版本": p["published_version"], "要点数": p["count"], "治理状态": p["status"],
+        "待审批草稿": p["draft_version"] if p.get("draft_version") else "—",
+        "更新": p["updated"],
+    } for p in _ov]
+    st.dataframe(pd.DataFrame(_pack_rows), use_container_width=True, hide_index=True)
+    st.caption(f"当前共 {len(_ov)} 个要点包 / {sum(p['count'] for p in _ov)} 条要点；治理台账：`data/pack_governance.yaml`，"
+               "版本快照：`data/checkpoints_history/`，草稿：`data/pack_drafts/`。")
 
-    sel = st.selectbox("查看要点明细", [p["file"] for p in packs],
-                       format_func=lambda x: next(p["label"] for p in packs if p["file"] == x))
-    cps = _load_cps((sel,))
-    broken = {c["id"]: c["_basis_broken"] for c in cps if c["_basis_broken"]}
-    if broken:
-        st.error(f"以下要点的依据 id 在法规库中不存在，需修正：{broken}")
-    st.dataframe(
-        pd.DataFrame(
-            [
-                {
-                    "编号": c["id"],
-                    "风险": c["level"],
-                    "审查要点": c["title"],
-                    "方法": c["method"],
-                    "依据": "；".join(b["citation"] for b in c["_basis"]),
-                }
-                for c in cps
-            ]
-        ),
-        use_container_width=True, hide_index=True, height=420,
-    )
-    with open(os.path.join(DATA_DIR, "checkpoints", sel), "r", encoding="utf-8") as f:
-        st.download_button("下载该要点包 YAML", f.read().encode("utf-8"), file_name=sel,
-                           mime="text/yaml", use_container_width=False)
+    _sub_browse, _sub_admin, _sub_hist, _sub_ai = st.tabs(["要点浏览", "维护与审批", "版本历史", "AI 要点提炼"])
+
+    # ---------------- 要点浏览
+    with _sub_browse:
+        _lbl = {p["file"]: p["label"] for p in list_packs()}
+        sel = st.selectbox("查看要点明细", list(_lbl.keys()), format_func=lambda x: _lbl[x], key="pack_browse_sel")
+        cps = load_checkpoints([os.path.join(DATA_DIR, "checkpoints", sel)], _regs())
+        broken = {c["id"]: c["_basis_broken"] for c in cps if c["_basis_broken"]}
+        if broken:
+            st.error(f"以下要点的依据 id 在法规库中不存在，需修正：{broken}")
+        _bdf = pd.DataFrame([{
+            "编号": c["id"], "风险等级": c["level"], "审查要点": c["title"],
+            "标准要求": c["requirement"], "审查方法": c["method"], "修改建议": c["suggestion"],
+            "依据": "；".join(b["citation"] for b in c["_basis"]),
+            "适用对象": "、".join(c.get("applies_to") or []),
+        } for c in cps])
+        st.dataframe(_bdf, use_container_width=True, hide_index=True, height=420)
+        with open(os.path.join(DATA_DIR, "checkpoints", sel), "r", encoding="utf-8") as f:
+            _cur_yaml = f.read()
+        st.download_button("下载该要点包 YAML", _cur_yaml.encode("utf-8"), file_name=sel,
+                           mime="text/yaml", use_container_width=False, key="pack_dl_browse")
+
+    # ---------------- 维护与审批
+    with _sub_admin:
+        _files = [p["file"] for p in list_packs()]
+        _lbl_map = {p["file"]: p["label"] for p in list_packs()}
+        fn = st.selectbox("选择要维护的要点包", _files, format_func=lambda x: f"{_lbl_map[x]}（{x}）",
+                          key="admin_pack_sel")
+        _st = pack_admin_mod.pack_state(fn)
+        _cur_meta = next((p for p in list_packs() if p["file"] == fn), {})
+        _dstate = (_st.get("draft") or {}).get("status", "")
+        st.caption(f"当前生效版本 v{_st.get('published_version')}（{_cur_meta.get('count', '?')} 条）｜治理状态：{_st.get('status')}"
+                   + (f"｜草稿 v{(_st.get('draft') or {}).get('version')}（{_dstate}）" if _st.get("draft") else "｜无草稿"))
+        if _st.get("draft"):
+            _d = _st["draft"]
+            st.info(f"草稿 v{_d.get('version')} · {_d.get('status')} · 操作人 {_d.get('actor')} · {_d.get('saved_at')}"
+                    + (f" ｜ {_d.get('note')}" if _d.get("note") else ""))
+        _draft_txt = pack_admin_mod.draft_text(fn)
+        _base_txt = _draft_txt if _draft_txt is not None else pack_admin_mod.current_text(fn)
+        _edit = st.text_area("要点包 YAML（草稿编辑区：保存只写草稿，不影响生效版本）", value=_base_txt,
+                             height=420, key=f"pack_edit_{fn}")
+        _c1, _c2 = st.columns([1, 2])
+        _actor = _c1.text_input("操作人", value="合规管理员", key=f"pack_actor_{fn}")
+        _note = _c2.text_input("变更说明", value="", key=f"pack_note_{fn}", placeholder="如：新增 XX 要点；调整 XX 判定条件")
+        _b1, _b2, _b3, _b4 = st.columns(4)
+        if _b1.button("校验草稿", key=f"pack_val_{fn}"):
+            _probs = pack_admin_mod.validate_text(fn, _edit, _regs())
+            if _probs:
+                st.error("校验不通过：" + "；".join(_probs[:10]))
+            else:
+                st.success("校验通过：YAML 合法、id 唯一、依据可解析、方法/字段齐备。")
+        if _b2.button("保存草稿", key=f"pack_save_{fn}"):
+            try:
+                _d = pack_admin_mod.save_draft(fn, _edit, actor=_actor, note=_note, regs=_regs())
+                st.success(f"草稿已保存：v{_d['version']}（自动升版本）；生效版本未变，请提交审批。")
+                st.rerun()
+            except pack_admin_mod.PackValidationError as exc:
+                st.error("草稿保存失败：" + "；".join(exc.problems[:10]))
+            except Exception as exc:
+                st.error(f"{type(exc).__name__}: {exc}")
+        if _b3.button("提交审批", key=f"pack_submit_{fn}", disabled=(_draft_txt is None or _dstate == "待审批")):
+            try:
+                _d = pack_admin_mod.submit_draft(fn, actor=_actor, note=_note, regs=_regs())
+                st.success(f"已提交审批：v{_d['version']}（待审批）")
+                st.rerun()
+            except pack_admin_mod.PackValidationError as exc:
+                st.error("提交失败：" + "；".join(exc.problems[:10]))
+            except Exception as exc:
+                st.error(f"{type(exc).__name__}: {exc}")
+        if _b4.button("放弃草稿", key=f"pack_discard_{fn}", disabled=(_draft_txt is None)):
+            try:
+                pack_admin_mod.discard_draft(fn, actor=_actor)
+                st.info("已放弃草稿，生效版本不变。")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"{type(exc).__name__}: {exc}")
+
+        st.markdown("#### 审批")
+        if _dstate != "待审批":
+            st.caption("草稿提交审批后，由审批人在下方选择“审批通过并发布”或“驳回”；驳回时审批意见必填。")
+        _a1, _a2 = st.columns([1, 2])
+        _reviewer = _a1.text_input("审批人", value="合规部负责人", key=f"pack_reviewer_{fn}")
+        _comment = _a2.text_input("审批意见", value="", key=f"pack_comment_{fn}",
+                                  placeholder="同意发布 / 驳回理由（驳回必填）")
+        _q1, _q2 = st.columns(2)
+        if _q1.button("审批通过并发布", key=f"pack_approve_{fn}", disabled=(_dstate != "待审批")):
+            try:
+                _res = pack_admin_mod.approve_draft(fn, reviewer=_reviewer, comment=_comment, regs=_regs())
+                try:
+                    _packs.clear(); _cp_meta.clear()
+                except Exception:
+                    pass
+                st.success(f"已发布 {fn} v{_res['version']}（{_res['count']} 条）")
+                st.rerun()
+            except pack_admin_mod.PackValidationError as exc:
+                st.error("审批失败（校验不通过）：" + "；".join(exc.problems[:10]))
+            except Exception as exc:
+                st.error(f"{type(exc).__name__}: {exc}")
+        if _q2.button("驳回", key=f"pack_reject_{fn}", disabled=(_dstate != "待审批")):
+            try:
+                pack_admin_mod.reject_draft(fn, reviewer=_reviewer, comment=_comment)
+                st.warning("已驳回：草稿保留供修改，生效版本不变。")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"{type(exc).__name__}: {exc}")
+        st.markdown("##### 审批记录")
+        _appr_rows = [{
+            "版本": a.get("version"), "状态": a.get("status"), "提交人": a.get("submitted_by"),
+            "提交时间": a.get("submitted_at"), "审批人": a.get("reviewer"),
+            "审批时间": a.get("reviewed_at"), "审批意见": a.get("comment") or a.get("note", ""),
+        } for a in pack_admin_mod.approvals(fn)]
+        st.dataframe(pd.DataFrame(_appr_rows), use_container_width=True, hide_index=True)
+
+    # ---------------- 版本历史
+    with _sub_hist:
+        _hfiles = [p["file"] for p in list_packs()]
+        _hlbl = {p["file"]: p["label"] for p in list_packs()}
+        fn_h = st.selectbox("选择要点包", _hfiles, format_func=lambda x: f"{_hlbl[x]}（{x}）",
+                            key="hist_pack_sel")
+        _hist = pack_admin_mod.history(fn_h)
+        _hrows = [{"版本": h.get("version"), "日期": h.get("date"), "操作人": h.get("actor"),
+                   "动作": h.get("action"), "要点数": h.get("count"),
+                   "SHA256": str(h.get("sha256", ""))[:12], "说明": h.get("note", "")} for h in _hist]
+        st.dataframe(pd.DataFrame(_hrows), use_container_width=True, hide_index=True)
+        _vers = [str(h.get("version")) for h in _hist]
+        if _vers:
+            _v = st.selectbox("查看/对比历史版本", _vers, index=len(_vers) - 1, key="hist_ver_sel")
+            _old_txt = pack_admin_mod.get_history_text(fn_h, _v) or ""
+            _cur_txt = pack_admin_mod.current_text(fn_h)
+            _diff = pack_admin_mod.summarize_diff(_old_txt, _cur_txt)
+            st.caption(f"v{_v} 与当前生效版本对比：新增 {len(_diff['added'])} / 删除 {len(_diff['removed'])} / 变更 {len(_diff['changed'])}"
+                       f"（条数 {_diff['old_count']} → {_diff['new_count']}）")
+            _dlines = []
+            for x in _diff["added"]:
+                _dlines.append(f"+ {x['id']} {x['title']}")
+            for x in _diff["removed"]:
+                _dlines.append(f"- {x['id']} {x['title']}")
+            for x in _diff["changed"]:
+                _dlines.append(f"~ {x['id']} {x['title']}（变更字段：{'、'.join(x['fields'])}）")
+            if _dlines:
+                st.code("\n".join(_dlines[:80]), language="text")
+            with st.expander("查看该版本 YAML 内容", expanded=False):
+                st.code(_old_txt[:20000], language="yaml")
+            _h1, _h2 = st.columns(2)
+            _h1.download_button("下载该版本 YAML", _old_txt.encode("utf-8"),
+                                file_name=f"{os.path.splitext(fn_h)[0]}_{_v}.yaml", mime="text/yaml",
+                                key="hist_dl_ver")
+            if _h2.button("回滚为新草稿（需审批后生效）", key="hist_rollback"):
+                try:
+                    _d = pack_admin_mod.rollback_to(fn_h, _v, actor="合规管理员", note="界面回滚", regs=_regs())
+                    st.success(f"已从 v{_v} 生成回滚草稿 v{_d['version']}；请到“维护与审批”提交审批。")
+                except Exception as exc:
+                    st.error(f"{type(exc).__name__}: {exc}")
+        st.markdown("##### 审批记录（全部版本）")
+        _happr = [{"版本": a.get("version"), "状态": a.get("status"), "提交人": a.get("submitted_by"),
+                   "审批人": a.get("reviewer"), "审批时间": a.get("reviewed_at"),
+                   "审批意见": a.get("comment") or a.get("note", "")} for a in pack_admin_mod.approvals(fn_h)]
+        st.dataframe(pd.DataFrame(_happr), use_container_width=True, hide_index=True)
+
+    # ---------------- AI 要点提炼
+    with _sub_ai:
+        st.caption("模型能力：从法规/监管条文提炼可机器审查的要点草案（逐字引文回验→方法/字段/依据校验→新编号）；"
+                   "草案追加到要点包草稿后，仍需“提交审批→审批通过”才生效。")
+        _regs_map = _regs()
+        _reg_ids = list(_regs_map.keys())
+        _tfiles = [p["file"] for p in list_packs()]
+        _tlbl = {p["file"]: p["label"] for p in list_packs()}
+        _ext_pack = st.selectbox("目标要点包", _tfiles, format_func=lambda x: f"{_tlbl[x]}（{x}）",
+                                 index=_tfiles.index("common.yaml") if "common.yaml" in _tfiles else 0,
+                                 key="ext_pack")
+        _ext_reg = st.selectbox("法规依据（basis，原文取自法规库，可编辑下方文本）", _reg_ids,
+                                format_func=lambda x: _regs_map[x].citation, key="ext_reg")
+        _r = _regs_map[_ext_reg]
+        _src_default = f"{_r.citation}\n{_r.text}"
+        _src = st.text_area("待提炼原文（可编辑/粘贴监管文件段落）", value=_src_default[:6000],
+                            height=220, key=f"ext_src_{_ext_reg}")
+        _nmax = st.number_input("最多提炼条数", min_value=1, max_value=3, value=2, step=1, key="ext_max")
+        if st.button("AI 提炼要点草案", key="ext_run"):
+            if not use_llm:
+                st.warning("请先在侧栏开启“启用语义审查”并配置可用模型。")
+            else:
+                _ext_llm = _make_llm(use_llm, cfg["llm"], api_key, base_url, model)
+                if _ext_llm is None:
+                    st.warning("大模型客户端不可用：请检查 API Key / Base URL / 模型名。")
+                else:
+                    with st.spinner("正在提炼要点草案（引文回验）…"):
+                        try:
+                            _res = checkpoint_ai_mod.extract_checkpoints(
+                                _ext_llm, _src, [_ext_reg], _ext_pack, _regs(), max_items=int(_nmax))
+                            st.session_state["ext_res"] = _res
+                            st.session_state["ext_err"] = ""
+                        except Exception as exc:
+                            st.session_state["ext_res"] = None
+                            st.session_state["ext_err"] = f"{type(exc).__name__}: {exc}"
+        if st.session_state.get("ext_err"):
+            st.error("提炼失败：" + st.session_state["ext_err"])
+        _ext_res = st.session_state.get("ext_res")
+        if _ext_res:
+            st.success(f"模型 {_ext_res.get('model', '')} 提炼 {len(_ext_res['drafts'])} 条通过校验"
+                       + (f"；拒绝 {len(_ext_res['rejected'])} 条："
+                          + "；".join(f"{r.get('title')}（{r.get('reason')}）" for r in _ext_res["rejected"][:3])
+                          if _ext_res.get("rejected") else ""))
+            st.dataframe(pd.DataFrame([{
+                "编号": d["id"], "风险等级": d["level"], "审查方法": d["method"], "审查要点": d["title"],
+                "标准要求": d["requirement"], "修改建议": d["suggestion"], "依据": "、".join(d["basis"]),
+                "提炼说明": d.get("_rationale", ""),
+            } for d in _ext_res["drafts"]]), use_container_width=True, hide_index=True)
+            _ext_yml = checkpoint_ai_mod.render_draft_yaml(_ext_res["drafts"])
+            st.code(_ext_yml, language="yaml")
+            st.download_button("下载要点草案 YAML", _ext_yml.encode("utf-8"),
+                               file_name=f"AI要点草案_{_ext_pack}", mime="text/yaml", key="ext_dl")
+            if st.button("追加到该要点包草稿（待审批）", key="ext_append"):
+                try:
+                    _d = pack_admin_mod.append_to_draft(_ext_pack, _ext_yml, actor="AI提炼",
+                                                        note="AI 要点提炼草案", regs=_regs())
+                    st.success(f"已追加到 {_ext_pack} 草稿 v{_d['version']}；请到“维护与审批”提交审批，审批通过后生效。")
+                except pack_admin_mod.PackValidationError as exc:
+                    st.error("追加失败（校验不通过）：" + "；".join(exc.problems[:10]))
+                except Exception as exc:
+                    st.error(f"{type(exc).__name__}: {exc}")
+
+# =============================================================== 意见匹配与批注回写
+with tab_opinion:
+    st.markdown("### 意见匹配与批注回写")
+    st.caption("模型/检索能力：把人工复核意见、历史批注或外部检查意见匹配到合同条款原文，并回写为批注版副本"
+               "（PDF：框选+页边便签；DOCX：标准 Word 批注；原件不改）。")
+    _op_up = st.file_uploader("上传合同原件（PDF 或 DOCX；批注版不可再次批注）", type=["pdf", "docx"], key="opinion_upload")
+    _op_txt = st.text_area("审查意见（每行一条，支持编号；系统匹配到最相关条款并定位原文）",
+                           value="1. 提前还款条件与补偿金约定不明确\n2. 免责条款未显著提示",
+                           height=140, key="opinion_text")
+    if st.button("匹配条款", key="opinion_match_btn", disabled=(_op_up is None)):
+        try:
+            _op_dir = os.path.join(tempfile.gettempdir(), "ia_opinion_match")
+            os.makedirs(_op_dir, exist_ok=True)
+            _op_path = os.path.join(_op_dir, _op_up.name)
+            with open(_op_path, "wb") as _f:
+                _f.write(_op_up.getvalue())
+            _op_doc = load_document(_op_path)
+            _matches = opinion_match_mod.match_opinions(_op_txt, _op_doc)
+            st.session_state["op_res"] = {"path": _op_path, "matches": _matches, "orig": _op_up.name}
+            st.session_state["op_ann"] = None
+            st.session_state["op_err"] = ""
+        except Exception as exc:
+            st.session_state["op_res"] = None
+            st.session_state["op_err"] = f"{type(exc).__name__}: {exc}"
+    if st.session_state.get("op_err"):
+        st.error("处理失败：" + st.session_state["op_err"])
+    _op_res = st.session_state.get("op_res")
+    if _op_res:
+        _ms = _op_res["matches"]
+        st.caption(f"共 {len(_ms)} 条意见，匹配成功 {sum(1 for m in _ms if m['matched'])} 条：")
+        st.dataframe(pd.DataFrame([{
+            "意见": m["opinion"], "匹配": "是" if m["matched"] else "否", "得分": m["score"],
+            "条款": m["clause"], "原文摘录": m["snippet"], "命中词": "、".join(m.get("terms") or []),
+            "说明": m["reason"],
+        } for m in _ms]), use_container_width=True, hide_index=True)
+        if st.button("生成批注版并回写", key="opinion_annot_btn"):
+            try:
+                _ann = opinion_match_mod.annotate_matched(_op_res["path"], _ms)
+                st.session_state["op_ann"] = _ann
+            except Exception as exc:
+                st.session_state["op_ann"] = None
+                st.error(f"{type(exc).__name__}: {exc}")
+        _ann = st.session_state.get("op_ann")
+        if _ann:
+            _st_a = _ann.get("stat") or {}
+            _n_done = _st_a.get("n_note", _st_a.get("n_comment", "?"))
+            st.caption(f"已生成批注版：写入 {_n_done} 条批注（匹配并回写 {_ann.get('n', 0)} 条意见），原件未修改。")
+            st.download_button("下载 " + _ann["name"], _ann["data"], file_name=_ann["name"],
+                               mime=("application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                     if _ann.get("kind") == "docx" else "application/pdf"),
+                               type="primary", key="opinion_dl")
 
 # =============================================================== 销售口径核查
 with tab_claim:
@@ -1269,6 +1526,15 @@ with tab_about:
 **四导出与文件名规范（T5）**：每次审查输出四件，主名统一取原件文件名（去扩展名、清理文件系统非法字符）：`<原名>_意见书.docx`、`<原名>_意见书.md`、`<原名>_台账.csv`、`<原名>_批注版.docx`（PDF 通道为 `_批注版.pdf`）。意见书 DOCX（`core/report.py::to_docx`）结构：标题 → 元信息表（合同文件/文件类型/页数/合同类型与识别方式/要点包及版本/审查时间/审查方式/AI 参与情况）→ 结论概览（统计表 + 风险等级分布）→ 风险清单表（等级/要点/条款号/原文摘录/结论与理由/依据/修改建议）→ 需人工确认项 → 通过项 → 不适用项 → 说明与免责 → 附录（要点覆盖率、证据锚定、未锚定项清单）。界面结果卡提供四个导出按钮（①意见书 DOCX ②意见书 Markdown ③审查台账 CSV ④批注版 DOCX/PDF）；CLI 不加参数即落盘意见书 DOCX + 意见书 Markdown + 台账 CSV（`--annotate` 再加批注版）。批量审查时单个文件解析/审查失败会跳过并在结果区列出「未完成文件」错误行（文件名 / 阶段 / 错误原因），不影响其余文件出结果与导出。AI 预审建议被采纳/驳回后，四件导出与批注版同步刷新。
 
 **面向平台插件的分层**：`core/pipeline.py` 是统一入口（`classify_loaded / classify_file / run_audit_file / annotate_pdf_file / annotate_docx_file`），不依赖 Streamlit、不持有界面状态；`app.py` 只是两条通道的薄界面。后期嵌入对方平台时，宿主后端或插件直接调用 `core.pipeline` 即可，两条通道的解析、锚点与导出互不耦合；AI 增强同样通过参数开关（`ai_select` / `ai_review` / `ai_recheck_pass` / `ai_advice` / `skip_checkpoints`），不绑界面。模型传输层 `core/llm_router.py` 支持多 provider / fallback / 重试 / json_mode 自动降级 / 缓存 / 并发 / 180s 预算 / `LLM_MOCK=1`（`config.example.yaml` 有完整结构，`tools/llm_smoke.py` 三步冒烟）。
+
+**要点包治理（维护 / 审批 / 版本 / 历史）**：「要点包」页签顶部显示 12 个包的生效版本与治理状态（已发布 / 草稿 / 待审批 / 已驳回），子页签提供：
+- 要点浏览：217 条要点全字段（审查要点 / 标准要求 / 审查方法 / 修改建议 / 依据 / 风险等级 / 适用对象），可下载 YAML；
+- 维护与审批：在草稿编辑区修改 YAML → 校验草稿 → 保存草稿（写入 `data/pack_drafts/`，自动升 minor 版本，不影响生效版）→ 提交审批 → 审批人“审批通过并发布”（覆盖生效版并归档旧版快照）或“驳回”（必填审批意见，保留草稿供修改）；可放弃草稿；审批记录留痕（数据见 `data/pack_governance.yaml` 与 `data/checkpoints_history/`）；
+- 版本历史：查看历次版本（版本/日期/操作人/动作/要点数/SHA256）、对比任一历史版本与当前版本的差异、预览/下载历史 YAML、回滚为新草稿（仍需审批后生效）、查看全部审批记录；
+- AI 要点提炼：选择法规依据（原文可编辑）与目标包 → 模型提炼要点草案（逐字引文回验、方法/依据/字段校验、自动分配新编号）→ 查看草案与 YAML → 追加到该包草稿（待审批）或下载。
+命令行对应：`tools/pack_admin_cli.py`（list/history/save-draft/submit/approve/reject/discard/rollback）、`tools/extract_checkpoints.py`。
+
+**意见匹配与批注回写**：「意见匹配」页签上传 PDF/DOCX 原件 → 每行一条审查意见（人工复核意见/历史批注/外部检查意见）→ 匹配到最相关条款与原文行 → 查看匹配表（条款/得分/原文摘录/命中词）→「生成批注版并回写」下载副本（PDF 框选+便签；DOCX 标准 Word 批注；原件不改）。命令行：`tools/match_opinions.py`（`--annotate` 输出批注版副本）。
 
 **工作流**：选择通道（PDF / 图片 或 Word）→ 上传 → 自动识别合同类型并推荐要点包（逐份确认，可改选；也可在侧栏切到「手动指定」）→ 解析（PDF 判字层/扫描件；DOCX 还原段落/表格/编号）
 → 条款切分（章—条结构，保留锚点：PDF 页码+坐标，DOCX 段落号+字符区间）→ 逐要点判定（规则 + 要点 `applies_to` 适用性矩阵 + 可选 AI 复核/反查/预审）→ 结论锚定原文 + 标注依据 → 人工复核（可采纳/驳回 AI 预审建议）→ 导出。

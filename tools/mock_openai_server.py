@@ -104,6 +104,24 @@ def build_mock_response(system: str, user: str) -> Any:
         return {"gate": "合同", "domain": "保险", "packs": [], "skip_checkpoints": [],
                 "reason": "mock 环境", "evidence": quote}
 
+    # 2.5) 审查要点提炼（模型能力：从法规/监管原文提炼要点草案）
+    if "提炼成可机器审查" in sys_txt or "审查要点提炼" in sys_txt:
+        src = _section(usr, "【待提炼原文】")
+        quote = _first_line(src, 80)
+        m = re.search(r"-\s*([A-Z0-9][A-Z0-9-]+)｜", usr)
+        basis = [m.group(1)] if m else []
+        return {"checkpoints": [{
+            "title": "mock 提炼：核对条款是否落实监管原文要求",
+            "level": "中", "category": "条款效力", "method": "llm",
+            "params": {"ask": "逐条核对条款是否满足给定原文的合规要求，并引用原文。",
+                       "retrieve": ["合规", "要求", "说明", "告知"]},
+            "requirement": quote or "按监管原文要求约定并履行说明义务。",
+            "suggestion": "按监管原文修改条款表述，并在投保/签约环节留存说明记录。",
+            "basis": basis, "applies_to": ["通用"],
+            "evidence": [quote] if quote else [],
+            "rationale": "mock 环境：提炼要点草案",
+        }]}
+
     # 3) 语义判定
     if "条款合规审查专家" in sys_txt:
         quote = _first_line(_section(usr, "【条款原文】"))

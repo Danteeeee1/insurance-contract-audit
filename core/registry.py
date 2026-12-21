@@ -175,6 +175,79 @@ def load_checkpoints(files: List[str], regs: Dict[str, Regulation]) -> List[dict
     return out
 
 
+def validate_pack_data(fn: str, data: dict, regs: Dict[str, Regulation],
+                       seen_ids: Dict[str, str] = None, schema: str = None) -> List[str]:
+    """校验单个要点包数据（dict）；返回问题列表。供 validate_packs 与草稿/审批前校验共用。"""
+    problems: List[str] = []
+    seen_ids = seen_ids if seen_ids is not None else {}
+    if schema is None:
+        schema = "v2" if isinstance(data, dict) and "pack_id" in data else "v1"
+    if not isinstance(data, dict):
+        return [f"{fn}: YAML 根节点必须是映射（mapping）"]
+    cps = data.get("checkpoints") or []
+    if not isinstance(cps, list) or not cps:
+        return [f"{fn}: checkpoints 缺失或为空"]
+    if schema == "v2":
+        for k in ("pack_id", "pack_name", "pack_type", "version", "status", "effective", "owner", "changelog"):
+            if not data.get(k):
+                problems.append(f"{fn}: 缺少包级字段 {k}")
+        if data.get("pack_type") not in VALID_PACK_TYPES:
+            problems.append(f"{fn}: pack_type 非法（{data.get('pack_type')}）")
+    for cp in cps:
+        if not isinstance(cp, dict):
+            problems.append(f"{fn}: 存在非映射类型的要点条目")
+            continue
+        cid = cp.get("id", "")
+        if not cid:
+            problems.append(f"{fn}: 存在无 id 的要点")
+            continue
+        if cid in seen_ids:
+            problems.append(f"{cid}: 要点 id 重复（{seen_ids[cid]} 与 {fn}）")
+        seen_ids[cid] = fn
+        if cp.get("method") not in VALID_METHODS:
+            problems.append(f"{cid}: method 非法（{cp.get('method')}）")
+        if cp.get("level") not in VALID_LEVELS:
+            problems.append(f"{cid}: level 非法（{cp.get('level')}）")
+        if not cp.get("basis"):
+            problems.append(f"{cid}: 未绑定依据")
+        for rid in cp.get("basis") or []:
+            if rid not in regs:
+                problems.append(f"{cid}: basis 断链 {rid}")
+        for k in ("title", "category", "requirement", "suggestion"):
+            if not cp.get(k):
+                problems.append(f"{cid}: 缺少字段 {k}")
+        if schema == "v2":
+            for k in ("scope", "source", "reviewed_by"):
+                if not cp.get(k):
+                    problems.append(f"{cid}: v2 要点缺少字段 {k}")
+        # 方法参数最低要求
+        m, params = cp.get("method"), cp.get("params") or {}
+        if m == "keyword_absent" and not params.get("phrases"):
+            problems.append(f"{cid}: keyword_absent 缺少 phrases")
+        if m == "keyword_present" and not params.get("keywords"):
+            problems.append(f"{cid}: keyword_present 缺少 keywords")
+        if m == "pattern_flag" and (not params.get("anchor") or not params.get("flag_patterns")):
+            problems.append(f"{cid}: pattern_flag 缺少 anchor / flag_patterns")
+        if m == "statute_limitation" and not (params.get("two_year_patterns") or params.get("five_year_patterns")):
+            problems.append(f"{cid}: statute_limitation 缺少 two_year_patterns / five_year_patterns")
+        if m == "definition_scan":
+            for key in ("marker_regex", "strong_regex"):
+                if params.get(key):
+                    try:
+                        import re as _re
+                        _re.compile(str(params[key]))
+                    except _re.error as exc:
+                        problems.append(f"{cid}: definition_scan {key} 正则非法（{exc}）")
+        for key in ("skip_if_regex", "skip_if_regex_unless"):
+            for pat in (params.get(key) or []):
+                try:
+                    import re as _re
+                    _re.compile(str(pat))
+                except _re.error as exc:
+                    problems.append(f"{cid}: {key} 正则非法（{exc}）")
+    return problems
+
+
 def validate_packs(regs: Dict[str, Regulation] = None) -> List[str]:
     """校验全部要点包：id 唯一、basis 不断链、method/level 合法、v2 包字段齐备。
     返回问题列表（空列表 = 全部通过）。"""
@@ -184,61 +257,5 @@ def validate_packs(regs: Dict[str, Regulation] = None) -> List[str]:
     for p in list_packs():
         with open(p["path"], "r", encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
-        fn = p["file"]
-        cps = data.get("checkpoints") or []
-        if p["schema"] == "v2":
-            for k in ("pack_id", "pack_name", "pack_type", "version", "status", "effective", "owner", "changelog"):
-                if not data.get(k):
-                    problems.append(f"{fn}: 缺少包级字段 {k}")
-            if data.get("pack_type") not in VALID_PACK_TYPES:
-                problems.append(f"{fn}: pack_type 非法（{data.get('pack_type')}）")
-        for cp in cps:
-            cid = cp.get("id", "")
-            if not cid:
-                problems.append(f"{fn}: 存在无 id 的要点")
-                continue
-            if cid in seen_ids:
-                problems.append(f"{cid}: 要点 id 重复（{seen_ids[cid]} 与 {fn}）")
-            seen_ids[cid] = fn
-            if cp.get("method") not in VALID_METHODS:
-                problems.append(f"{cid}: method 非法（{cp.get('method')}）")
-            if cp.get("level") not in VALID_LEVELS:
-                problems.append(f"{cid}: level 非法（{cp.get('level')}）")
-            if not cp.get("basis"):
-                problems.append(f"{cid}: 未绑定依据")
-            for rid in cp.get("basis") or []:
-                if rid not in regs:
-                    problems.append(f"{cid}: basis 断链 {rid}")
-            for k in ("title", "category", "requirement", "suggestion"):
-                if not cp.get(k):
-                    problems.append(f"{cid}: 缺少字段 {k}")
-            if p["schema"] == "v2":
-                for k in ("scope", "source", "reviewed_by"):
-                    if not cp.get(k):
-                        problems.append(f"{cid}: v2 要点缺少字段 {k}")
-            # 方法参数最低要求
-            m, params = cp.get("method"), cp.get("params") or {}
-            if m == "keyword_absent" and not params.get("phrases"):
-                problems.append(f"{cid}: keyword_absent 缺少 phrases")
-            if m == "keyword_present" and not params.get("keywords"):
-                problems.append(f"{cid}: keyword_present 缺少 keywords")
-            if m == "pattern_flag" and (not params.get("anchor") or not params.get("flag_patterns")):
-                problems.append(f"{cid}: pattern_flag 缺少 anchor / flag_patterns")
-            if m == "statute_limitation" and not (params.get("two_year_patterns") or params.get("five_year_patterns")):
-                problems.append(f"{cid}: statute_limitation 缺少 two_year_patterns / five_year_patterns")
-            if m == "definition_scan":
-                for key in ("marker_regex", "strong_regex"):
-                    if params.get(key):
-                        try:
-                            import re as _re
-                            _re.compile(str(params[key]))
-                        except _re.error as exc:
-                            problems.append(f"{cid}: definition_scan {key} 正则非法（{exc}）")
-            for key in ("skip_if_regex", "skip_if_regex_unless"):
-                for pat in (params.get(key) or []):
-                    try:
-                        import re as _re
-                        _re.compile(str(pat))
-                    except _re.error as exc:
-                        problems.append(f"{cid}: {key} 正则非法（{exc}）")
+        problems.extend(validate_pack_data(p["file"], data, regs, seen_ids, schema=p["schema"]))
     return problems
