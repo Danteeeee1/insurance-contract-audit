@@ -62,6 +62,10 @@ def doc_type_label(doc) -> str:
                 f"表格内段落 {getattr(doc, 'table_cells', 0)} 个")
     if kind == "image":
         return "图片（本地 OCR）"
+    if getattr(doc, "forced_ocr", False):
+        _sty = (f"，原文本层样式回填 {getattr(doc, 'ocr_style_pages', 0)} 页"
+                if getattr(doc, "ocr_style_pages", 0) else "")
+        return f"强制 OCR（本地逐页扫描），识别页数 {doc.ocr_pages}{_sty}"
     if doc.used_ocr:
         return f"扫描件（本地 OCR），识别页数 {doc.ocr_pages}"
     return "电子文本 PDF"
@@ -269,6 +273,10 @@ def to_markdown(doc, findings: List[Finding], summary: Dict[str, int], meta: Dic
         "- 审查方式：规则引擎（离线可复现）"
         + ("；已启用大模型语义辅助" if meta.get("use_llm") == "是" else "；未启用大模型，语义类要点转人工确认")
     )
+    if meta.get("ocr_mode"):
+        L.append(f"- 文档解析：{meta['ocr_mode']}")
+    if meta.get("clause_llm"):
+        L.append(f"- 条款识别：{meta['clause_llm']}")
     if meta.get("ai_review"):
         L.append(f"- AI 复核规则结论：{meta['ai_review']}（仅采信可回验原文；详见各条“问题说明”）")
     if meta.get("ai_skipped"):
@@ -652,7 +660,8 @@ def to_docx(doc, findings: List[Finding], summary: Dict[str, int], meta: Dict[st
     pairs.append(("审查时间", now))
     pairs.append(("审查方式", "规则引擎（离线可复现）" + (
         "；已启用大模型语义辅助" if meta.get("use_llm") == "是" else "；未启用大模型，语义类要点转人工确认")))
-    for key, label in (("ai_review", "AI 复核规则结论"), ("ai_recheck_pass", "AI 反查通过项"),
+    for key, label in (("ocr_mode", "文档解析"), ("clause_llm", "条款识别"),
+                       ("ai_review", "AI 复核规则结论"), ("ai_recheck_pass", "AI 反查通过项"),
                        ("ai_advice", "AI 预审需人工确认项"), ("ai_skipped", "AI 判定不适用要点")):
         if meta.get(key):
             pairs.append((label, str(meta[key])))

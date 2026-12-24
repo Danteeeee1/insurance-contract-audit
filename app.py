@@ -2,7 +2,7 @@
 """保险合同条款智能预审助手（第一版）
 
 运行：streamlit run app.py    →  http://localhost:9005
-离线可用：解析/OCR/规则审查全部本地完成；大模型仅用于语义类要点，可开关。
+离线可用：解析/OCR/规则审查全部本地完成；默认强制 OCR 逐页扫描；大模型可选参与条款逐行识别、语义类要点与选包复核，可开关。
 """
 from __future__ import annotations
 
@@ -95,7 +95,8 @@ def load_config() -> dict:
     cfg = {
         "llm": {"api_key": "", "base_url": "https://api.deepseek.com", "model": "deepseek-chat", "enabled": True,
                 "ai_select": True, "ai_review": True, "ai_recheck_pass": True, "ai_advice": True},
-        "ocr": {"dpi": 220, "force": False},
+        "ocr": {"dpi": 220, "force": True},
+        "clause": {"llm_every_line": True, "llm_batch_lines": 45},
         "batch": {"enabled": True, "char_threshold": 25000, "top_k": 8, "neighbor": 1,
                   "max_clauses": 25, "max_chars": 12000, "prompt_ratio": 0.8},
     }
@@ -125,7 +126,8 @@ def load_config() -> dict:
 
 def cfg_save_llm(api_key: str, base_url: str, model: str,
                  ai_select: bool = True, ai_review: bool = True,
-                 ai_recheck_pass: bool = True, ai_advice: bool = True):
+                 ai_recheck_pass: bool = True, ai_advice: bool = True,
+                 clause_llm: bool = True):
     data = {}
     if os.path.exists(CONFIG_PATH):
         try:
@@ -137,6 +139,8 @@ def cfg_save_llm(api_key: str, base_url: str, model: str,
     data["llm"].update({"api_key": api_key, "base_url": base_url, "model": model,
                         "ai_select": bool(ai_select), "ai_review": bool(ai_review),
                         "ai_recheck_pass": bool(ai_recheck_pass), "ai_advice": bool(ai_advice)})
+    data.setdefault("clause", {})
+    data["clause"]["llm_every_line"] = bool(clause_llm)
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
@@ -405,8 +409,11 @@ with st.sidebar:
     st.markdown("---")
     if channel == CHANNEL_PDF:
         st.markdown("### 文档与 OCR（PDF 通道）")
-        force_ocr = st.checkbox("强制按扫描件处理（OCR）", value=bool(cfg["ocr"].get("force", False)),
-                                help="电子 PDF 若字层错乱，可强制 OCR。图片文件始终走 OCR。")
+        force_ocr = st.checkbox("强制 OCR 逐页扫描全部文件（默认开）", value=bool(cfg["ocr"].get("force", True)),
+                                help="无论 PDF 是否含文本层，每一页都走本地 OCR，文字以 OCR 结果为准；"
+                                     "若原件含文本层，会自动按其位置回填加粗/底纹/字号样式（用于“显著提示”类检查）。"
+                                     "关闭后仅扫描件走 OCR（电子文本 PDF 直接读字层）。图片文件始终走 OCR；"
+                                     "Word（DOCX）为原生数字文本，解析方式不变。")
         dpi = st.select_slider("OCR 渲染 DPI", options=[150, 220, 300, 360], value=int(cfg["ocr"].get("dpi", 220)),
                                help="字号小、扫描质量差时提高 DPI；代价是耗时线性增加。")
 
@@ -467,16 +474,27 @@ with st.sidebar:
         help="对最终仍为“需人工确认”的要点（不含排版显著性/数值类）生成 AI 预审建议：建议结论 + 置信度 + 原文引文；"
              "不会自动生效，结果卡中可逐条「采纳 / 驳回」，采纳后才更新结论、意见书与台账。",
     )
+    clause_llm_on = st.toggle(
+        "条款识别逐行由 LLM 参与",
+        value=bool((cfg.get("clause") or {}).get("llm_every_line", True)),
+        disabled=not use_llm,
+        help="条款切分前把正文每一行（已剔除目录行）交给模型逐行判定角色：章/节/条款起始/标题折行/正文/非正文；"
+             "按批提交（每批约 45 行），每一行都必须拿到模型标签，缺失行自动补问，仍失败的行退回规则兜底。"
+             "全部失败或明显退化时自动回退规则切分并在结果中说明。"
+             "开启后每份合同会增加若干次模型调用（耗时随行数增长）；关闭后条款识别仅用规则。",
+    )
     ai_select_eff = bool(use_llm and auto_mode and ai_select_on)
     ai_review_eff = bool(use_llm and ai_review_on)
     ai_recheck_eff = bool(use_llm and ai_recheck_on)
     ai_advice_eff = bool(use_llm and ai_advice_on)
+    clause_llm_eff = bool(use_llm and clause_llm_on)
     if use_llm:
         st.caption(
             "AI 增强：" + ("参与选包（生效）" if ai_select_eff else "参与选包（手动模式下不生效）")
             + (" · 规则结论复核" if ai_review_eff else " · 规则结论复核（关）")
             + (" · 通过项反查" if ai_recheck_eff else " · 通过项反查（关）")
             + (" · 人工项预审" if ai_advice_eff else " · 人工项预审（关）")
+            + (" · 条款逐行识别" if clause_llm_eff else " · 条款逐行识别（关）")
         )
     else:
         st.caption("未启用大模型：仅规则引擎结果，语义类要点转人工确认。")
@@ -488,7 +506,8 @@ with st.sidebar:
         model = st.text_input("模型名", value=cfg["llm"].get("model", "deepseek-chat"), key="model_input")
         c_save, c_test = st.columns(2)
         if c_save.button("保存到本机配置", use_container_width=True):
-            cfg_save_llm(api_key, base_url, model, ai_select_on, ai_review_on, ai_recheck_on, ai_advice_on)
+            cfg_save_llm(api_key, base_url, model, ai_select_on, ai_review_on, ai_recheck_on, ai_advice_on,
+                         clause_llm_on)
             st.success("已保存到 config.yaml")
         if c_test.button("测试 API 连接", use_container_width=True, key="test_llm_btn",
                          help="向当前 Base URL 发送一次最小请求（max_tokens=5，不发送合同内容），"
@@ -801,7 +820,7 @@ with tab_run:
                                        ai_advice=bool(llm and llm.enabled and ai_advice_eff),
                                        skip_checkpoints=plan.get("skip"),
                                        doc=plan.get("doc"), progress=_on_ocr,
-                                       batch=cfg.get("batch"))
+                                       batch=cfg.get("batch"), clause_llm=clause_llm_eff)
                 except Exception as exc:  # 单文件失败不中断其他文件
                     failures.append({"file": name, "stage": "解析 / 审查",
                                      "error": f"{type(exc).__name__}: {exc}"})
@@ -901,7 +920,15 @@ with tab_run:
             form_txt = (f'形态：Word 文档（DOCX） ｜ 段落：{doc.para_count} ｜ 表格内段落：{doc.table_cells}'
                         f' ｜ 条款：{len(r["clauses"])} 条')
         else:
-            form_txt = (f'形态：{"扫描件 OCR（" + str(doc.ocr_pages) + " 页）" if doc.used_ocr else "电子文本 PDF"}'
+            if getattr(doc, "forced_ocr", False):
+                _sty = (f'，字层样式回填 {getattr(doc, "ocr_style_pages", 0)} 页'
+                        if getattr(doc, "ocr_style_pages", 0) else "")
+                _form = f'强制 OCR（{doc.ocr_pages} 页{_sty}）'
+            elif doc.used_ocr:
+                _form = f'扫描件 OCR（{doc.ocr_pages} 页）'
+            else:
+                _form = '电子文本 PDF'
+            form_txt = (f'形态：{_form}'
                         f' ｜ 页数：{doc.page_count} ｜ 条款：{len(r["clauses"])} 条')
         ai_st = r.get("ai_stats") or {}
         ai_parts = []
@@ -920,6 +947,9 @@ with tab_run:
             ai_parts.append(f'AI 判不适用 {ai_st["skipped"]} 条')
         if r.get("batch_used"):
             ai_parts.append(f'长文档上下文预算：已启用（正文 {r.get("doc_chars", 0)} 字）')
+        _meta_r = r.get("meta") or {}
+        if _meta_r.get("clause_llm"):
+            ai_parts.append(f'条款识别：{_meta_r["clause_llm"]}')
         ai_txt = (" ｜ " + "；".join(ai_parts)) if ai_parts else ""
         st.markdown(
             f'<div class="small-note">{form_txt}'
@@ -1553,12 +1583,15 @@ with tab_about:
 3. 剔除结果不静默：结果卡、意见书 Markdown / DOCX 元信息表（“按内容过滤要点包”）、CLI 输出都会列明包名、文件名与原因；`meta.packs` 重写为实际参与的包；若所选包**全部**与内容不符，该文件报错跳过（不产出空报告）；正文无具体类型线索（T-08）时只校验领域，同域业务包尊重人工选择；非合同 / 文本不足 / 领域未知不做筛选；
 4. 需要兼容旧行为时关闭：管线 `run_audit_file(..., content_filter=False)`、CLI `--no-content-filter`。
 
-**AI 增强（侧栏「大模型（可选）」里的四个开关，默认开；关闭后退回纯规则）**
+**AI 增强（侧栏「大模型（可选）」里的五个开关，默认开；关闭后退回纯规则）**
 - **AI 参与选包与适用性判断**（仅「自动识别」模式生效）：把名称区、正文摘录与全部要点包目录（业务包定义 + 要点标题）交给模型，在规则结果基础上核定适用业务包（可纠正错选、多选、漏选，如车险只选 `auto` 不再带财产包；借记卡章程/开户协议只带 `bank_general`），并可列出**因产品形态/险种不适用而跳过的个别要点**。输出必须通过校验：包 id 必须在目录内、跳过要点必须属于最终选中包、`evidence` 必须逐字来自名称区/正文摘录；任一失败或模型不可用 → 自动退回规则结果。AI 结论与规则不一致时置信度降为「中」并**必须人工确认**后才开始审查。跳过清单在识别区与结果卡单列，可逐条取消；红线/高等级要点须单独勾选确认才跳过，选包结果按「文件哈希 + 模型 + 提示词版本」缓存。
 - **AI 复核规则结论（降低误报）**：对规则引擎判出的「不合规 / 疑似缺失」逐条（分批并发）交给模型对照原文复核。只有模型判「误报」并给出可回验原文时才改判为 通过 / 不适用 / 需人工确认（numeric 还必须在原文回验数值后由系统重算是否满足要求；`highlight` 无法从文字确认显著性时不得改判），否则维持原结论；引文无法在原文定位一律不采信。改判条数写入结果卡与意见书；被改判的条目保留原规则结论与 AI 理由，可追溯。
 - **AI 反查规则通过项（降低漏报）**：对红线/高等级且规则判「通过」的可机检要点（numeric / keyword_absent / pair_conflict）做反向抽检。只有逐字引文回验 + 方法要件校验通过才升级：numeric 须引文含该数值且按 op/limit 重算确实不满足；keyword_absent 须引文含被禁原词；pair_conflict 须引文同时含互斥 A/B 双方。高等级改判「不合规」，红线项只转「需人工确认」。
 - **AI 预审需人工确认项**：对最终仍为「需人工确认」的要点（不含排版显著性/数值类）生成「建议状态 + 置信度 + 原文引文 + 理由」，**不自动生效**；结果卡逐条「采纳建议 / 驳回建议」，采纳后改判并刷新指标、意见书、台账与批注版；引文回验不通过的建议直接丢弃。
+- **条款识别逐行由 LLM 参与**：条款切分前把正文每一行（已剔除目录行）按批交给模型逐行判定角色（章 / 节 / 条款起始 / 标题折行 / 正文 / 非正文）；每行必须拿到模型标签，缺失行自动补问，仍失败的行退回规则兜底；若模型完全失败或识别条款数明显退化则回退规则切分。结果卡与意见书显示「LLM 逐行判定 N 行（模型标注/规则兜底/调用次数）→ 切分 M 条」。关闭后仅用规则切分。
 - 说明：AI 选包跳过、AI 复核改判、通过项反查升级与 AI 预审采纳都会在「全部要点」、意见书、台账中留痕，不隐藏任何原始规则结论；机器结论仍须人工复核。
+
+**OCR 默认策略**：PDF / 图片通道默认**强制 OCR 逐页扫描**（侧栏「强制 OCR 逐页扫描全部文件」默认勾选；`config.yaml` 的 `ocr.force` 默认 true）。即使电子 PDF 自带文本层也逐页 OCR，文字以 OCR 结果为准；若原件有文本层，会按其坐标把加粗/底纹/字号/字体样式回填到 OCR 行，供“显著提示/免责条款加粗”类检查使用。Word（DOCX）为原生数字文本，直接解析段落/表格/编号，不经过 OCR。批量/命令行可用 `tools/run_cli.py --no-force-ocr` 关闭强制 OCR。
 
 **判定方法**（要点包 `method` 字段）
 | 方法 | 用途 | 是否需要联网 |

@@ -77,6 +77,40 @@ def build_mock_response(system: str, user: str) -> Any:
     sys_txt = system or ""
     usr = user or ""
 
+    # 0) 条款识别逐行标注（LLM 逐行参与条款切分：每行一个 role）
+    if "条款识别逐行标注助手" in sys_txt:
+        rows = re.findall(r"^\[(\d+)\]\s?(.*)$", usr, flags=re.M)
+        out = []
+        for sid, text in rows:
+            t = (text or "").strip()
+            role, cno, title = "body", "", ""
+            m_ch = re.match(r"^第\s*[一二三四五六七八九十百零〇两\d]{1,4}\s*[章篇编]", t)
+            m_sec = re.match(r"^第\s*[一二三四五六七八九十百零〇两\d]{1,4}\s*节", t)
+            m_art = re.match(r"^第\s*([一二三四五六七八九十百零〇两\d]{1,4})\s*条", t)
+            m_num = re.match(r"^(\d{1,2}[.．]\d{1,2})[\s　]+(\S.{0,30})$", t)
+            if m_ch and len(t) <= 40:
+                role = "chapter"
+            elif m_sec and len(t) <= 40:
+                role = "section"
+            elif m_art and len(t) <= 60:
+                role = "clause_head"
+                cno = m_art.group(0).replace(" ", "")
+                rest = t[m_art.end():].strip(" 　、.．:：")
+                title = rest[:24] if rest and not any(c in rest for c in "。；;，,：:！!？?") else ""
+            elif m_num and len(t) <= 40 and not any(c in t for c in "。；;，,：:！!？?"):
+                role = "clause_head"
+                cno = m_num.group(1)
+                title = m_num.group(2).strip()[:24]
+            else:
+                role = "body"
+            item = {"i": int(sid), "role": role}
+            if cno:
+                item["clause_no"] = cno
+            if title:
+                item["title"] = title
+            out.append(item)
+        return {"lines": out}
+
     # 1) 规则结论复核 / 通过项反查 / 人工项预审（共用 review_findings）
     if "人审辅助助手" in sys_txt:
         cids = re.findall(r"###\s*\[\d+\]\s*([A-Za-z0-9]+-\d+)", usr)
@@ -241,7 +275,9 @@ class _Handler(BaseHTTPRequestHandler):
             elif role == "user":
                 user += str(content or "")
 
-        if "人审辅助" in system:
+        if "条款识别逐行标注助手" in system:
+            task = "clause_line"
+        elif "人审辅助" in system:
             task = "advice"
         elif "反查助手" in system:
             task = "recheck_pass"

@@ -345,12 +345,16 @@ def _parse_by_numbering(lines: List[Line]) -> List[Clause]:
     return clauses
 
 
-def parse_clauses(doc: Document) -> List[Clause]:
-    # 只吃正文行：目录页/目录条目里的“第一条 合同构成 …… 2”是索引，不是条款
-    lines = [l for l in doc.body_lines if (l.text or "").strip()]
-    if not lines:
-        return []
+def _finalize_clauses(clauses: List[Clause]) -> None:
+    for c in clauses:
+        bolds = [l.bold for l in c.lines if l.bold is not None]
+        if bolds:
+            c.bold_ratio = sum(1 for b in bolds if b) / len(bolds)
+        c.text = c.text.strip()
 
+
+def _rule_parse(doc: Document, lines: List[Line]) -> List[Clause]:
+    """纯规则切分（与旧版 parse_clauses 完全一致；LLM 路径也用它做兜底/校验基线）。"""
     art_heads = sum(1 for l in lines if RE_ARTICLE.match(l.text.strip()) and len(l.text.strip()) <= 40)
     num_heads = sum(1 for l in lines if _num_heading(l.text.strip()) is not None)
 
@@ -360,18 +364,13 @@ def parse_clauses(doc: Document) -> List[Clause]:
         clauses = _parse_by_numbering(lines)
     else:
         clauses = []
-
-    for c in clauses:
-        bolds = [l.bold for l in c.lines if l.bold is not None]
-        if bolds:
-            c.bold_ratio = sum(1 for b in bolds if b) / len(bolds)
-        c.text = c.text.strip()
+    _finalize_clauses(clauses)
 
     # 既没有"第X条"也没有编号体例时，退化为按页切块（同样不含目录页），保证仍可审查；
     # DOCX 没有页码：整份文档作为「全文」一个条款（规则方法仍按全文匹配，语义检索用整篇节选）。
     if not clauses:
         if getattr(doc, "kind", "") == "docx":
-            blines = [l for l in doc.body_lines if (l.text or "").strip()]
+            blines = [l for l in lines if (l.text or "").strip()]
             if blines:
                 clauses.append(
                     Clause(
@@ -386,7 +385,7 @@ def parse_clauses(doc: Document) -> List[Clause]:
                 )
         else:
             for pno in range(1, doc.page_count + 1):
-                plines = doc.body_lines_of_page(pno)
+                plines = [l for l in lines if l.page == pno]
                 if not plines:
                     continue
                 clauses.append(
@@ -400,6 +399,180 @@ def parse_clauses(doc: Document) -> List[Clause]:
                         lines=plines,
                     )
                 )
+        _finalize_clauses(clauses)
+    return clauses
+
+
+def _head_fields(line: "Line", text: str) -> Tuple[str, int, str, str]:
+    """从 clause_head 行解析 (条号, 序号, 标题, 行内正文)；优先沿用规则识别，缺失处采用 LLM 提示。"""
+    title_hint = str(getattr(line, "llm_title", None) or "").strip()
+    no_hint = str(getattr(line, "llm_clause_no", None) or "").strip()
+
+    m_art = RE_ARTICLE.match(text)
+    if m_art:
+        no = m_art.group(0).replace(" ", "")
+        no_int = cn2int(m_art.group(1)) or 0
+        rest = text[m_art.end():].replace("\xa0", " ").strip(" 　、.．:：")
+        title, body = "", ""
+        if rest:
+            mt = re.match(r"^([^\s，。；：]{2,20})[ 　]+(.+)$", rest)
+            if mt and _as_title(mt.group(1)):
+                title, body = _as_title(mt.group(1)), mt.group(2).strip()
+            elif _as_title(rest):
+                title = _as_title(rest)
+            else:
+                body = rest
+        if not title and title_hint:
+            title = _as_title(title_hint) or title_hint[:30]
+        return no, no_int, title, body
+
+    mh = _num_heading(text)
+    if mh is not None:
+        kind, no, title = mh
+        try:
+            no_int = int(str(no).split(".")[0])
+        except Exception:
+            no_int = 0
+        if not title and title_hint:
+            title = _as_title(title_hint) or title_hint[:30]
+        return no, no_int, title, ""
+
+    # 其他编号/体例：用 LLM 给出的编号与标题，或从行首抽取编号
+    no = no_hint
+    no_int = 0
+    m2 = re.match(r"^(第\s*[" + CN_NUM + r"\d]{1,4}\s*条|\d{1,2}(?:[.．]\d{1,2}){1,3})", text)
+    if m2:
+        if not no:
+            no = m2.group(1).replace(" ", "")
+        if m2.group(1).startswith("第"):
+            m_num = re.search(r"[" + CN_NUM + r"\d]{1,4}", m2.group(1))
+            no_int = (cn2int(m_num.group(0)) if m_num else 0) or 0
+        else:
+            try:
+                no_int = int(m2.group(1).replace("．", ".").split(".")[0])
+            except Exception:
+                no_int = 0
+        rest = text[m2.end():].strip(" 　、.．:：")
+    else:
+        rest = text
+    title = _as_title(title_hint) if title_hint else _as_title(rest)
+    body = rest if not title else ""
+    return no, no_int, title, body
+
+
+def _parse_by_llm_roles(lines: List[Line]) -> List[Clause]:
+    """依据 LLM 逐行角色（Line.llm_role）组装条款。每行都已有模型标签或规则兜底标签。"""
+    clauses: List[Clause] = []
+    chapter = ""
+    cur: Optional[Clause] = None
+    for line in lines:
+        text = (line.text or "").strip()
+        if not text:
+            continue
+        role = getattr(line, "llm_role", None) or "body"
+        if role == "noise":
+            continue
+        if role == "chapter":
+            if len(text) <= 60:
+                chapter = text
+            if cur is not None:
+                clauses.append(cur)
+                cur = None
+            continue
+        if role == "section":
+            if cur is not None:
+                clauses.append(cur)
+                cur = None
+            continue
+        if role == "clause_head":
+            if cur is not None:
+                clauses.append(cur)
+            no, no_int, title, body = _head_fields(line, text)
+            cur = Clause(
+                no=no or f"条款{len(clauses) + 1}",
+                no_int=no_int or (len(clauses) + 1),
+                chapter=chapter,
+                title=title,
+                page=line.page,
+                text=body,
+                lines=[line],
+            )
+            continue
+        if role == "title_cont":
+            if cur is not None:
+                t = _as_title(text) or text
+                if len(cur.title) + len(t) <= 60:
+                    cur.title += t
+                cur.lines.append(line)
+            continue
+        # body
+        if cur is not None:
+            _append_body(cur, line)
+    if cur is not None:
+        clauses.append(cur)
+    _finalize_clauses(clauses)
+    return clauses
+
+
+def parse_clauses(doc: Document, llm=None, llm_every_line: bool = False,
+                  progress=None) -> List[Clause]:
+    """条款切分入口。
+
+    :param llm: LLMClient（可选）
+    :param llm_every_line: True 且 llm 可用时，正文每一行先由模型判定角色（core.clause_llm），
+        再按角色组装章—条结构；模型失败/退化时回退规则切分并在 doc.clause_info 标记。
+    """
+    # 只吃正文行：目录页/目录条目里的“第一条 合同构成 …… 2”是索引，不是条款
+    lines = [l for l in doc.body_lines if (l.text or "").strip()]
+    if not lines:
+        doc.clause_info = {"mode": "empty", "lines": 0, "clauses": 0}
+        return []
+
+    use_llm = bool(llm_every_line and llm is not None and getattr(llm, "enabled", False))
+    if not use_llm:
+        clauses = _rule_parse(doc, lines)
+        doc.clause_info = {"mode": "rule", "lines": len(lines), "clauses": len(clauses)}
+        return clauses
+
+    from .clause_llm import annotate_lines_llm
+
+    info = annotate_lines_llm(doc, llm)
+    if progress is not None:
+        try:
+            progress(len(lines), len(lines), f"条款识别：LLM 逐行判定 {len(lines)} 行")
+        except Exception:
+            pass
+    rule_clauses = _rule_parse(doc, lines)
+    llm_clauses = _parse_by_llm_roles(lines)
+    info.update({"llm_clauses": len(llm_clauses), "rule_clauses": len(rule_clauses)})
+
+    fallback_reason = ""
+    total = int(info.get("lines") or len(lines))
+    labeled = int(info.get("llm_labeled") or 0)
+    if labeled == 0:
+        fallback_reason = "模型未能为任何一行给出有效标签，回退规则切分"
+    elif not llm_clauses:
+        fallback_reason = "模型逐行标注未产出任何条款，回退规则切分"
+    elif len(rule_clauses) >= 2 and len(llm_clauses) < 2:
+        fallback_reason = f"模型仅识别 {len(llm_clauses)} 条、规则识别 {len(rule_clauses)} 条，判定退化，回退规则切分"
+    elif len(rule_clauses) >= 3 and len(llm_clauses) < max(2, len(rule_clauses) // 4):
+        fallback_reason = f"模型条款数 {len(llm_clauses)} 明显少于规则 {len(rule_clauses)}，回退规则切分"
+    elif total and labeled < total and len(llm_clauses) < max(1, len(rule_clauses) // 2):
+        fallback_reason = f"模型仅成功标注 {labeled}/{total} 行，回退规则切分"
+
+    clauses = rule_clauses if fallback_reason else llm_clauses
+    info.update({
+        "fallback_to_rules": bool(fallback_reason),
+        "fallback_reason": fallback_reason,
+        "clauses": len(clauses),
+        "lines": len(lines),
+    })
+    doc.clause_info = info
+    if fallback_reason:
+        try:
+            doc.notes.append(f"条款识别：{fallback_reason}。")
+        except Exception:
+            pass
     return clauses
 
 

@@ -37,7 +37,16 @@ def main():
     ap.add_argument("--auto", action="store_true",
                     help="自动识别合同类型并选包（忽略 --packs；低置信/非合同会报错退出）")
     ap.add_argument("--dpi", type=int, default=220)
-    ap.add_argument("--force-ocr", action="store_true")
+    ocr_g = ap.add_mutually_exclusive_group()
+    ocr_g.add_argument("--force-ocr", dest="force_ocr", action="store_true", default=None,
+                       help="强制逐页 OCR（含文本层 PDF）；不指定时按 config.yaml 的 ocr.force（默认开启）")
+    ocr_g.add_argument("--no-force-ocr", dest="force_ocr", action="store_false",
+                       help="关闭强制 OCR：仅扫描件走 OCR，电子文本 PDF 直接读文本层")
+    cl_g = ap.add_mutually_exclusive_group()
+    cl_g.add_argument("--clause-llm", dest="clause_llm", action="store_true", default=None,
+                      help="条款识别逐行由 LLM 参与（需启用模型；不指定时按 config.yaml 的 clause.llm_every_line，默认开启）")
+    cl_g.add_argument("--no-clause-llm", dest="clause_llm", action="store_false",
+                      help="关闭条款识别逐行 LLM 参与（仅规则切分）")
     ap.add_argument("--no-llm", action="store_true", help="纯离线规则模式")
     ap.add_argument("--no-batch", action="store_true",
                     help="关闭长文档上下文预算（T3；默认按 config.yaml 的 batch 段，≥25,000 字才启用）")
@@ -91,7 +100,15 @@ def main():
         if not llm.enabled:
             llm = None
 
-    doc = load_document(args.file, dpi=args.dpi, force_ocr=args.force_ocr)
+    _ocr_cfg = all_cfg.get("ocr") or {}
+    force_ocr = args.force_ocr if args.force_ocr is not None else bool(_ocr_cfg.get("force", True))
+    if args.force_ocr is None:
+        print(f"[解析] 强制 OCR：{'开' if force_ocr else '关'}（config.yaml ocr.force 默认开）")
+    _cl_cfg = all_cfg.get("clause") or {}
+    _cl_default = bool(_cl_cfg.get("llm_every_line", True))
+    clause_llm_eff = bool((args.clause_llm if args.clause_llm is not None else _cl_default)
+                          and llm is not None and getattr(llm, "enabled", False))
+    doc = load_document(args.file, dpi=args.dpi, force_ocr=force_ocr)
     skip_map = {}
     res = None
     if args.auto:
@@ -146,7 +163,17 @@ def main():
             else:
                 kept[cid] = why
         skip_map = kept
-    clauses = parse_clauses(doc)
+    if clause_llm_eff and hasattr(llm, "begin_run"):
+        try:
+            llm.begin_run()
+        except Exception:
+            pass
+    clauses = parse_clauses(doc, llm=llm, llm_every_line=clause_llm_eff)
+    _ci = getattr(doc, "clause_info", {}) or {}
+    if clause_llm_eff:
+        print(f"[条款识别] LLM 逐行判定 {_ci.get('lines', 0)} 行（模型标注 {_ci.get('llm_labeled', 0)}，"
+              f"规则兜底 {_ci.get('fallback_lines', 0)}，{_ci.get('calls', 0)} 次调用）→ 条款 {len(clauses)} 条"
+              + (f"；回退规则：{_ci.get('fallback_reason')}" if _ci.get("fallback_to_rules") else ""))
     if doc.kind == "docx":
         print(f"[解析] {doc.filename} 类型=docx 段落={doc.para_count}（表格内 {doc.table_cells}） 条款={len(clauses)}")
     else:
@@ -182,6 +209,14 @@ def main():
     _labels = {p["file"]: p.get("label") or p["file"] for p in packs}
     meta = {"packs": "、".join(_labels.get(n, n) for n in names), "version": ver,
             "use_llm": "是" if (llm and llm.enabled) else "否"}
+    if clause_llm_eff:
+        meta["clause_llm"] = (f"LLM 逐行判定 {_ci.get('lines', 0)} 行（模型标注 {_ci.get('llm_labeled', 0)} 行"
+                              + (f"、规则兜底 {_ci.get('fallback_lines', 0)} 行" if _ci.get("fallback_lines") else "")
+                              + f"，{_ci.get('calls', 0)} 次调用）→ 切分 {len(clauses)} 条"
+                              + (f"；{_ci.get('fallback_reason')}" if _ci.get("fallback_to_rules") else ""))
+    if getattr(doc, "forced_ocr", False):
+        _sty = f"，原文本层样式回填 {doc.ocr_style_pages} 页" if getattr(doc, "ocr_style_pages", 0) else ""
+        meta["ocr_mode"] = f"强制 OCR 逐页扫描（{doc.ocr_pages} 页{_sty}）"
     if dropped:
         meta["packs_dropped"] = "；".join(f"{d['label']}（{d['file']}）——{d['reason']}" for d in dropped)
     if res is not None:

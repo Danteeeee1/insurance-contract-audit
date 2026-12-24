@@ -2616,6 +2616,74 @@ check(not _at27.exception and all(x in _tl27 for x in ("要点包", "意见匹�
       f"界面新增页签渲染无异常（页签：{_tl27[:8]}…）")
 _shutil27.rmtree(_tmp27, ignore_errors=True)
 
+# ============================================================ 用例 28：强制 OCR + 条款识别逐行 LLM
+print()
+print("[用例 28] 强制 OCR（电子 PDF 全页 OCR + 字层样式回填）与条款识别逐行 LLM（每行模型标签/补问/规则兜底）")
+from tools.mock_openai_server import start_mock_server as _sm28
+from core.llm import LLMClient as _LLM28
+from core.loader import Document as _Doc28, Line as _Line28, load_document as _ld28
+from core.clause import parse_clauses as _pc28
+from core import pipeline as _pl28
+
+_s28_pdf = os.path.join(SAMPLE, "sample_medical_compliant.pdf")
+_d28_auto = _ld28(_s28_pdf)
+_d28_ocr = _ld28(_s28_pdf, dpi=150, force_ocr=True)
+_b28_auto = sum(1 for l in _d28_auto.lines if l.bold)
+_b28_ocr = sum(1 for l in _d28_ocr.lines if l.bold)
+check(_d28_ocr.used_ocr and _d28_ocr.forced_ocr and _d28_ocr.ocr_pages == _d28_ocr.page_count
+      and _d28_ocr.ocr_style_pages == _d28_ocr.page_count and _b28_ocr == _b28_auto and _b28_ocr > 0
+      and any("强制 OCR" in n for n in _d28_ocr.notes),
+      f"强制 OCR：电子 PDF 逐页 OCR（{_d28_ocr.ocr_pages} 页），字层样式回填 {_d28_ocr.ocr_style_pages} 页、"
+      f"加粗 {_b28_ocr}/{_b28_auto} 与读字层一致，解析说明注明强制 OCR")
+
+_s28_h = _sm28(0)
+try:
+    _s28_llm = _LLM28.from_config({
+        "providers": [{"name": "mock", "base_url": _s28_h.base_url, "model": "mock-clause",
+                       "api_key": "key-123456", "timeout": 8, "max_ctx": 8192,
+                       "compat": {"json_mode": "auto"}}],
+        "active": "mock", "retry": {"max": 1, "backoff_sec": 0.01}, "cache": {"enabled": False},
+    })
+    _s28_docx = os.path.join(SAMPLE, "step4", "docx", "S4-02_个人借款合同_已知问题版.docx")
+    _d28_r = _ld28(_s28_docx)
+    _c28_rule = _pc28(_d28_r)
+    _d28_l = _ld28(_s28_docx)
+    _c28_llm = _pc28(_d28_l, llm=_s28_llm, llm_every_line=True)
+    _ci28 = _d28_l.clause_info
+    check(_ci28.get("mode") == "llm_every_line" and _ci28.get("lines", 0) > 100
+          and _ci28.get("llm_labeled") == _ci28.get("lines") and _ci28.get("fallback_lines") == 0
+          and not _ci28.get("fallback_to_rules") and len(_c28_llm) == len(_c28_rule) == 17
+          and [c.label for c in _c28_llm] == [c.label for c in _c28_rule],
+          f"逐行 LLM 条款识别：{_ci28.get('lines')} 行全部获模型标签（{_ci28.get('calls')} 次批调用），"
+          f"切分 {len(_c28_llm)} 条与规则一致")
+    _st28 = _s28_h.stats()
+    check(_st28.get("by_task", {}).get("clause_line", 0) >= 1
+          and _pl28.run_audit_file(
+              _s28_docx, [], name="S4-02.docx", llm=_s28_llm, use_llm=True,
+              doc=_ld28(_s28_docx), content_filter=False, clause_llm=True)["meta"].get("clause_llm", "").startswith("LLM 逐行判定"),
+          "管线 run_audit_file：条款识别统计写入 meta.clause_llm（意见书/结果卡可展示）")
+
+    class _DeadLLM28:
+        enabled = True
+        last_error = "mock 模型不可用"
+
+        def classify_clause_lines(self, system, user, ids):
+            return None
+
+    _d28_dead = _Doc28(filename="dead.docx", page_count=1, kind="docx", lines=[
+        _Line28(page=0, text="第一条 保险责任", para_idx=0),
+        _Line28(page=0, text="本公司承担下列保险责任。", para_idx=1),
+        _Line28(page=0, text="第二条 责任免除", para_idx=2),
+        _Line28(page=0, text="下列情形不承担责任。", para_idx=3),
+    ])
+    _c28_dead = _pc28(_d28_dead, llm=_DeadLLM28(), llm_every_line=True)
+    _ci28d = _d28_dead.clause_info
+    check(_ci28d.get("fallback_to_rules") and _ci28d.get("fallback_lines") == _ci28d.get("lines") == 4
+          and len(_c28_dead) == 2 and any("回退规则切分" in n for n in _d28_dead.notes),
+          "LLM 不可用/失败：逐行规则兜底（rule_fallback），整份回退规则切分并写解析说明")
+finally:
+    _s28_h.stop()
+
 print()
 if fails:
     print(f"自测失败 {len(fails)} 项：")

@@ -47,6 +47,7 @@ TASK_MAX_TOKENS = {
     "review_findings": 1600,
     "advice": 1000,
     "extract_checkpoints": 2200,
+    "clause_line": 3000,
     "default": 1200,
 }
 

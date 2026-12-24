@@ -38,6 +38,28 @@ DOCX_EXT = {".docx"}
 
 CHANNEL_LABELS = {CHANNEL_PDF: "PDF / 图片", CHANNEL_DOCX: "Word（DOCX）"}
 
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def default_clause_llm_enabled() -> bool:
+    """条款识别逐行 LLM 参与默认值：环境变量 IA_CLAUSE_LLM 优先，其次 config.yaml 的 clause.llm_every_line（默认 true）。"""
+    env = os.environ.get("IA_CLAUSE_LLM", "").strip().lower()
+    if env:
+        return env not in ("0", "false", "off", "no")
+    try:
+        import yaml
+        cfg_path = os.path.join(ROOT_DIR, "config.yaml")
+        if os.path.exists(cfg_path):
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = yaml.safe_load(f) or {}
+            val = (cfg.get("clause") or {}).get("llm_every_line", True)
+            if isinstance(val, str):
+                return val.strip().lower() not in ("0", "false", "off", "no")
+            return bool(val)
+    except Exception:
+        pass
+    return True
+
 
 def detect_channel(path: str) -> str:
     """按扩展名判定通道："pdf"（PDF / 图片，可出批注版 PDF）| "docx"（Word）| ""（不支持）。"""
@@ -96,7 +118,8 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
                    meta_extra: Optional[Dict[str, str]] = None,
                    ai_review: bool = False, ai_recheck_pass: bool = False, ai_advice: bool = False,
                    skip_checkpoints: Optional[Dict[str, str]] = None,
-                   doc=None, progress=None, batch=None, content_filter: bool = True) -> Dict[str, object]:
+                   doc=None, progress=None, batch=None, content_filter: bool = True,
+                   clause_llm: Optional[bool] = None) -> Dict[str, object]:
     """单文件审查：加载 → 条款切分 → 逐要点判定 → 汇总 → 意见书 Markdown / DOCX + 台账 CSV 字节。
 
     :param checkpoints: load_checkpoints() 已加载的要点（按所选包给出，含 _basis / _domain）
@@ -118,8 +141,16 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
     t0 = time.time()
     if doc is None:
         doc = load_document(path, dpi=dpi, force_ocr=force_ocr, progress=progress)
-    clauses = parse_clauses(doc)
     active_llm = bool(use_llm and llm is not None and getattr(llm, "enabled", False))
+    _cl_llm = default_clause_llm_enabled() if clause_llm is None else bool(clause_llm)
+    use_clause_llm = bool(active_llm and _cl_llm)
+    if use_clause_llm and hasattr(llm, "begin_run"):
+        try:
+            llm.begin_run()  # 重置/启动本轮预算时钟，避免复用客户端时被上一份合同的过期预算拦截
+        except Exception:
+            pass
+    clauses = parse_clauses(doc, llm=llm if use_clause_llm else None,
+                            llm_every_line=use_clause_llm, progress=progress)
     skip_map = {str(k).strip(): str(v).strip() for k, v in (skip_checkpoints or {}).items() if str(k).strip()}
 
     # ---- 按文件内容筛选要点包：剔除错域 / 类型无内容支持的包
@@ -165,6 +196,20 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
         "suppressed": sum(1 for f in findings if getattr(f, "llm_suppressed", False)),
     }
     meta: Dict[str, str] = {"use_llm": "是" if active_llm else "否"}
+    _cinfo = getattr(doc, "clause_info", {}) or {}
+    if use_clause_llm:
+        _fb = int(_cinfo.get("fallback_lines") or 0)
+        _ctxt = (f"LLM 逐行判定 {int(_cinfo.get('lines') or 0)} 行（模型标注 {int(_cinfo.get('llm_labeled') or 0)} 行"
+                 + (f"、规则兜底 {_fb} 行" if _fb else "")
+                 + f"，{int(_cinfo.get('calls') or 0)} 次调用）→ 切分 {len(clauses)} 条")
+        if _cinfo.get("fallback_to_rules"):
+            _ctxt += "；" + (_cinfo.get("fallback_reason") or "已回退规则切分")
+        meta["clause_llm"] = _ctxt
+    if getattr(doc, "forced_ocr", False):
+        _sty = (f"，原文本层样式回填 {getattr(doc, 'ocr_style_pages', 0)} 页" if getattr(doc, "ocr_style_pages", 0) else "")
+        meta["ocr_mode"] = f"强制 OCR 逐页扫描（{getattr(doc, 'ocr_pages', 0)} 页{_sty}）"
+    elif getattr(doc, "used_ocr", False):
+        meta["ocr_mode"] = f"OCR 扫描件（{getattr(doc, 'ocr_pages', 0)} 页）"
     if ai_stat["reviewed"] or ai_stat["red_pending"] or ai_stat["suppressed"]:
         _rv = f"复核 {ai_stat['reviewed']} 条，改判 {ai_stat['overturned']} 条（误报降级）"
         if ai_stat["red_pending"]:
@@ -221,6 +266,7 @@ def run_audit_file(path: str, checkpoints: List[dict], *, name: str = "", dpi: i
         "doc_chars": _doc_chars,
         "packs_filtered": packs_filtered,
         "content_info": content_info,
+        "clause_info": _cinfo,
     }
 
 

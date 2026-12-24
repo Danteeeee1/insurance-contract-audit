@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="840" viewBox="0 0 1120 840" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+    </marker>
+    
+  </defs>
+
+  <rect fill="#ffffff" x="0" y="0" width="1120" height="840"/>
+  <text x="28" y="34" font-size="21" font-weight="700" fill="#0f172a">保险合同条款智能预审助手 · 系统结构示意图</text>
+  <text x="28" y="56" fill="#64748b" font-size="11">对应提交 7b9e72f / 93c6c436（2026-12-21）｜实线=调用/数据流，虚线=治理与模型能力辅线</text>
+
+  <!-- ===== 入口层 ===== -->
+  <rect fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" x="20" y="76" width="1080" height="94" rx="10"/>
+  <rect x="30" y="86" width="86" height="74" rx="8" fill="#334155"/>
+  <text x="73" y="116" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">入口层</text>
+  <text x="73" y="134" font-size="11" fill="#cbd5e1" text-anchor="middle">怎么用</text>
+
+  <rect fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2" x="132" y="90" width="222" height="66" rx="8"/>
+  <text x="146" y="113" fill="#0f172a" font-size="13.5" font-weight="700">app.py（Streamlit :9005）</text>
+  <text x="146" y="131" fill="#475569" font-size="11.5">审查结果 · 法规索引 · 要点包</text>
+  <text x="146" y="147" fill="#475569" font-size="11.5">意见匹配 · 使用说明</text>
+
+  <rect fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2" x="368" y="90" width="222" height="66" rx="8"/>
+  <text x="382" y="113" fill="#0f172a" font-size="13.5" font-weight="700">tools/run_cli.py</text>
+  <text x="382" y="131" fill="#475569" font-size="11.5">命令行审查（PDF/DOCX 共用）</text>
+  <text x="382" y="147" fill="#475569" font-size="11.5">落盘四件套 + 门禁退出码</text>
+
+  <rect fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2" x="604" y="90" width="222" height="66" rx="8"/>
+  <text x="618" y="113" fill="#0f172a" font-size="13.5" font-weight="700">tools/* 评测 · 治理 · 文档</text>
+  <text x="618" y="131" fill="#475569" font-size="11.5">selftest · step4_e2e · eval_*</text>
+  <text x="618" y="147" fill="#475569" font-size="11.5">pack_admin_cli · make_*_pdf</text>
+
+  <rect fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" x="840" y="90" width="250" height="66" rx="8"/>
+  <text x="854" y="113" fill="#0f172a" font-size="13.5" font-weight="700">start.bat / stop.bat / restart.bat</text>
+  <text x="854" y="131" fill="#475569" font-size="11.5">启停脚本 · 环境与端口健康检查</text>
+  <text x="854" y="147" fill="#475569" font-size="11.5">.streamlit/config.toml 端口 9005</text>
+
+  <!-- arrow band1 -> band2 -->
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M560,170 V196" marker-end="url(#arr)"/>
+
+  <!-- ===== 编排层 ===== -->
+  <rect fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" x="20" y="198" width="1080" height="84" rx="10"/>
+  <rect x="30" y="208" width="86" height="64" rx="8" fill="#334155"/>
+  <text x="73" y="236" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">编排层</text>
+  <text x="73" y="254" font-size="11" fill="#cbd5e1" text-anchor="middle">串流程</text>
+
+  <rect fill="#ecfdf5" stroke="#34d399" stroke-width="1.2" x="132" y="210" width="958" height="58" rx="8"/>
+  <text x="146" y="234" fill="#0f172a" font-size="13.5" font-weight="700">core/pipeline.py · run_audit_file() —— UI / CLI / 评测共用唯一编排入口</text>
+  <text x="146" y="254" fill="#475569" font-size="11.5">detect_channel → load_document / load_docx → parse_clauses → classify_document → content_pack_filter → resolve_packs → run_audit → to_docx / to_markdown / to_csv_bytes / annotate</text>
+
+  <!-- arrow band2 -> band3 split -->
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M561,266 V284 H243 V300" marker-end="url(#arr)"/>
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M561,284 H479 V300" marker-end="url(#arr)"/>
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M561,284 H715 V300" marker-end="url(#arr)"/>
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M561,284 H951 V300" marker-end="url(#arr)"/>
+
+  <!-- ===== 核心层 ===== -->
+  <rect fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" x="20" y="302" width="1080" height="176" rx="10"/>
+  <rect x="30" y="312" width="86" height="156" rx="8" fill="#334155"/>
+  <text x="73" y="386" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">核心层</text>
+  <text x="73" y="404" font-size="11" fill="#cbd5e1" text-anchor="middle">core/ 19 文件</text>
+
+  <!-- col 1 -->
+  <rect fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2" x="132" y="314" width="222" height="152" rx="8"/>
+  <text x="146" y="338" fill="#0f172a" font-size="13" font-weight="700">解析与锚定</text>
+  <text x="146" y="358" fill="#475569" font-size="11.5">loader.py（PDF/图片+OCR）</text>
+  <text x="146" y="376" fill="#475569" font-size="11.5">loader_docx.py（段/表/编号）</text>
+  <text x="146" y="394" fill="#475569" font-size="11.5">clause.py（章—条—行）</text>
+  <text x="146" y="412" fill="#475569" font-size="11.5">anchor.py（页/框/字符区间）</text>
+  <text x="146" y="430" fill="#475569" font-size="11.5">ocr.py（RapidOCR 离线）</text>
+  <text x="146" y="452" fill="#64748b" font-size="11">保留 bbox / 加粗 / 底纹</text>
+
+  <!-- col 2 -->
+  <rect fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2" x="368" y="314" width="222" height="152" rx="8"/>
+  <text x="382" y="338" fill="#0f172a" font-size="13" font-weight="700">识别与选包</text>
+  <text x="382" y="358" fill="#475569" font-size="11.5">classify.py</text>
+  <text x="382" y="376" fill="#475569" font-size="11.5">· classify_document</text>
+  <text x="382" y="394" fill="#475569" font-size="11.5">· content_pack_filter 内容过滤</text>
+  <text x="382" y="412" fill="#475569" font-size="11.5">· ai_route（LLM+引文回验）</text>
+  <text x="382" y="430" fill="#475569" font-size="11.5">registry.py（装载/校验）</text>
+  <text x="382" y="452" fill="#64748b" font-size="11">数据源 contract_types.yaml</text>
+
+  <!-- col 3 -->
+  <rect fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2" x="604" y="314" width="222" height="152" rx="8"/>
+  <text x="618" y="338" fill="#0f172a" font-size="13" font-weight="700">审查引擎</text>
+  <text x="618" y="358" fill="#475569" font-size="11.5">engine.py（2525 行）</text>
+  <text x="618" y="376" fill="#475569" font-size="11.5">9 类审查方法 + 三道门控</text>
+  <text x="618" y="394" fill="#475569" font-size="11.5">batch.py（长文档预算）</text>
+  <text x="618" y="412" fill="#475569" font-size="11.5">llm.py / llm_router.py</text>
+  <text x="618" y="430" fill="#475569" font-size="11.5">AI 复审 · 复查 · 建议润色</text>
+  <text x="618" y="452" fill="#64748b" font-size="11">规则优先，证据不落地不生效</text>
+
+  <!-- col 4 -->
+  <rect fill="#f5f3ff" stroke="#a78bfa" stroke-width="1.2" x="840" y="314" width="250" height="152" rx="8"/>
+  <text x="854" y="338" fill="#0f172a" font-size="13" font-weight="700">输出层</text>
+  <text x="854" y="358" fill="#475569" font-size="11.5">report.py（意见书 docx/md · 台账 csv）</text>
+  <text x="854" y="376" fill="#475569" font-size="11.5">annotate.py（PDF 框+便签+摘要）</text>
+  <text x="854" y="394" fill="#475569" font-size="11.5">annotate_docx.py（Word 批注）</text>
+  <text x="854" y="412" fill="#475569" font-size="11.5">opinion_match.py（意见匹配回写）</text>
+  <text x="854" y="434" fill="#64748b" font-size="11">副本输出，原件 MD5 不变</text>
+
+  <!-- arrows core -> data -->
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M243,468 V504" marker-end="url(#arr)"/>
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M479,468 V504" marker-end="url(#arr)"/>
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M715,468 V504" marker-end="url(#arr)"/>
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M951,468 V504" marker-end="url(#arr)"/>
+
+  <!-- ===== 数据层 ===== -->
+  <rect fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" x="20" y="506" width="1080" height="118" rx="10"/>
+  <rect x="30" y="516" width="86" height="98" rx="8" fill="#334155"/>
+  <text x="73" y="560" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">数据层</text>
+  <text x="73" y="578" font-size="11" fill="#cbd5e1" text-anchor="middle">data/ 177 文件</text>
+
+  <rect fill="#fffbeb" stroke="#f59e0b" stroke-width="1.2" x="132" y="518" width="174" height="94" rx="8"/>
+  <text x="144" y="542" fill="#0f172a" font-size="13.5" font-weight="700">checkpoints/</text>
+  <text x="144" y="560" fill="#475569" font-size="11.5">12 个要点包</text>
+  <text x="144" y="576" fill="#475569" font-size="11.5">217 条审查要点</text>
+  <text x="144" y="596" fill="#64748b" font-size="11">method/level/basis/params</text>
+
+  <rect fill="#fffbeb" stroke="#f59e0b" stroke-width="1.2" x="321" y="518" width="174" height="94" rx="8"/>
+  <text x="333" y="542" fill="#0f172a" font-size="13.5" font-weight="700">regulations.yaml</text>
+  <text x="333" y="560" fill="#475569" font-size="11.5">133 条法规依据</text>
+  <text x="333" y="576" fill="#475569" font-size="11.5">全部人工核验 verified</text>
+  <text x="333" y="596" fill="#64748b" font-size="11">要点 basis 的引用源</text>
+
+  <rect fill="#fffbeb" stroke="#f59e0b" stroke-width="1.2" x="510" y="518" width="174" height="94" rx="8"/>
+  <text x="522" y="542" fill="#0f172a" font-size="13.5" font-weight="700">contract_types.yaml</text>
+  <text x="522" y="560" fill="#475569" font-size="11.5">类型词表 / 门控</text>
+  <text x="522" y="576" fill="#475569" font-size="11.5">内容信号 / 包映射</text>
+  <text x="522" y="596" fill="#64748b" font-size="11">决定自动选包与内容过滤</text>
+
+  <rect fill="#fffbeb" stroke="#f59e0b" stroke-width="1.2" x="699" y="518" width="174" height="94" rx="8"/>
+  <text x="711" y="542" fill="#0f172a" font-size="13.5" font-weight="700">治理台账与快照</text>
+  <text x="711" y="560" fill="#475569" font-size="11.5">pack_governance.yaml</text>
+  <text x="711" y="576" fill="#475569" font-size="11.5">checkpoints_history/</text>
+  <text x="711" y="596" fill="#64748b" font-size="11">12 包基线 · 审批/回滚</text>
+
+  <rect fill="#fffbeb" stroke="#f59e0b" stroke-width="1.2" x="888" y="518" width="202" height="94" rx="8"/>
+  <text x="900" y="542" fill="#0f172a" font-size="13.5" font-weight="700">golden/ + samples/</text>
+  <text x="900" y="560" fill="#475569" font-size="11.5">38 项复核基线</text>
+  <text x="900" y="576" fill="#475569" font-size="11.5">149 个样本文件（51MB）</text>
+  <text x="900" y="596" fill="#64748b" font-size="11">真实条款/判例/处罚/step4 真值</text>
+
+  <!-- arrow data -> capability -->
+  <path stroke="#64748b" stroke-width="1.4" fill="none" d="M561,624 V654" marker-end="url(#arr)"/>
+  <path stroke="#94a3b8" stroke-width="1.2" fill="none" stroke-dasharray="4 4" d="M561,624 V654"/>
+
+  <!-- ===== 治理与能力辅线 ===== -->
+  <rect fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" x="20" y="656" width="1080" height="112" rx="10"/>
+  <rect x="30" y="666" width="86" height="92" rx="8" fill="#334155"/>
+  <text x="73" y="706" fill="#ffffff" font-size="14" font-weight="700" text-anchor="middle">能力/治理</text>
+  <text x="73" y="724" font-size="11" fill="#cbd5e1" text-anchor="middle">辅线</text>
+
+  <rect fill="#eff6ff" stroke="#60a5fa" stroke-width="1.2" x="132" y="668" width="458" height="86" rx="8"/>
+  <text x="146" y="692" fill="#0f172a" font-size="13.5" font-weight="700">要点治理与 AI 提炼（写回数据层）</text>
+  <text x="146" y="712" fill="#475569" font-size="11.5">checkpoint_ai.py：法规原文 → LLM 提炼草案（引文逐字回验 + schema + 自动编号）</text>
+  <text x="146" y="730" fill="#475569" font-size="11.5">pack_admin.py：草稿 → 提交 → 审批通过/驳回 → 发布升版 → 归档 / 回滚</text>
+  <text x="146" y="746" fill="#64748b" font-size="11">入口：界面「要点包」子页签 · pack_admin_cli.py · extract_checkpoints.py</text>
+
+  <rect fill="#ecfdf5" stroke="#34d399" stroke-width="1.2" x="604" y="668" width="486" height="86" rx="8"/>
+  <text x="618" y="692" fill="#0f172a" font-size="13.5" font-weight="700">意见匹配与批注回写</text>
+  <text x="618" y="712" fill="#475569" font-size="11.5">opinion_match.py：外部意见文本 + 数字/单位/二元组打分 → 匹配条款与原文行</text>
+  <text x="618" y="730" fill="#475569" font-size="11.5">findings_from_matches → annotate_bytes / annotate_docx → _意见批注版.pdf / .docx</text>
+  <text x="618" y="746" fill="#64748b" font-size="11">入口：界面「意见匹配」· match_opinions.py --annotate</text>
+
+  <!-- dashed feedback arrows -->
+  <path stroke="#94a3b8" stroke-width="1.2" fill="none" stroke-dasharray="4 4" d="M300,668 V640 H240 V626" marker-end="url(#arr)"/>
+  <path stroke="#94a3b8" stroke-width="1.2" fill="none" stroke-dasharray="4 4" d="M1000,668 V640 H920 V626" marker-end="url(#arr)"/>
+
+  <!-- footer notes -->
+  <text x="28" y="794" fill="#64748b" font-size="11">读图：文件自上而下被调用；四件套 = &lt;原名&gt;_意见书.docx / _意见书.md / _台账.csv / _批注版.docx|pdf；规则优先，LLM 仅用于选包复核、语义复核与建议润色。</text>
+  <text x="28" y="814" fill="#64748b" font-size="11">数：12 包 217 条要点、133 条法规、149 个样本文件、代码 24,280 行；逐文件用途见《项目文件说明与结构图_2026-12-21.md》§11 附录。</text>
+</svg>

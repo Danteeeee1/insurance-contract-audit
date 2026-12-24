@@ -38,7 +38,11 @@ llm:
 
 ocr:
   dpi: 220                    # 扫描件渲染分辨率，越高越准、越慢
-  force: false                # true = 强制对字层 PDF 也走 OCR（用于字层乱码的文件）
+  force: true                 # true = 强制所有 PDF/图片逐页 OCR（含电子文本 PDF；默认开）；字层仅回填加粗/底纹样式
+
+clause:
+  llm_every_line: true        # 启用大模型时，条款识别逐行由模型判定（每行必有标签；失败自动规则兜底）
+  llm_batch_lines: 45         # 每次请求最多行数（越小越稳、调用越多）
 
 # T3 长文档上下文预算（仅正文去空白字符数 ≥ char_threshold 时启用；低于阈值完全走旧检索路径）
 batch:

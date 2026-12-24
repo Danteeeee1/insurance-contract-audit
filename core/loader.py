@@ -102,6 +102,10 @@ class Line:
     char_end: Optional[int] = None    # DOCX 段落内字符偏移终点（不含）
     para_idx: Optional[int] = None    # DOCX：body 顺序段落序号（0-based，含表格内段落；PDF 侧为空）
     block: Optional[str] = None       # DOCX：表格内段落地址 "tbl:表序:行:列"；正文段落为 None
+    llm_role: Optional[str] = None    # LLM 逐行条款识别：chapter/section/clause_head/title_cont/body/noise
+    llm_clause_no: Optional[str] = None  # LLM 判定的条款编号（如“第三条”“3.2”）
+    llm_title: Optional[str] = None   # LLM 判定的条款标题（clause_head/title_cont 时）
+    llm_role_source: Optional[str] = None  # llm / rule_fallback
 
     def to_dict(self) -> dict:
         return {
@@ -118,6 +122,9 @@ class Line:
             "char_end": self.char_end,
             "para_idx": self.para_idx,
             "block": self.block,
+            "llm_role": self.llm_role,
+            "llm_clause_no": self.llm_clause_no,
+            "llm_title": self.llm_title,
         }
 
 
@@ -274,6 +281,9 @@ class Document:
     ocr_pages: int = 0
     used_ocr: bool = False
     ocr_timeout: bool = False   # 本次 OCR 是否因单页超时中止（后续页已跳过并退回文本层）
+    forced_ocr: bool = False    # 强制 OCR 模式：对含文本层的电子 PDF 也逐页 OCR（文字以 OCR 为准，字层仅回填样式）
+    ocr_style_pages: int = 0    # 强制 OCR 时成功从文本层回填加粗/底纹/字号样式的页数
+    clause_info: dict = field(default_factory=dict)  # 条款识别信息（LLM 逐行标注统计 / 是否回退规则）
     notes: List[str] = field(default_factory=list)
     toc_pages: List[int] = field(default_factory=list)   # 识别出的目录页（1-based）
     summary_pages: List[int] = field(default_factory=list)  # 批注版置顶摘要页（1-based，已从正文剥离）
@@ -487,6 +497,74 @@ def _scanned_lines(page, pno: int, dpi: float, info: Optional[dict] = None) -> L
     return out
 
 
+def _overlap_area(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    return ix * iy
+
+
+def _merge_text_layer_styles(ocr_lines: List[Line], text_lines: List[Line]) -> int:
+    """强制 OCR 时保留电子 PDF 的排版信息：把文本层的加粗/底纹/居中/字号/字体按位置回填到 OCR 行。
+
+    文字内容仍以 OCR 结果为准（满足“全量 OCR”），文本层仅作为样式参照，用于“显著提示/加粗”类检查。
+    返回成功回填样式（至少一项非空）的 OCR 行数。
+    """
+    if not ocr_lines or not text_lines:
+        return 0
+    styled = 0
+    for ol in ocr_lines:
+        ob = ol.bbox
+        oa = max((ob[2] - ob[0]) * (ob[3] - ob[1]), 1e-6)
+        oy0, oy1 = ob[1], ob[3]
+        oh = max(oy1 - oy0, 1.0)
+        ocy = (oy0 + oy1) / 2.0
+        cands = []
+        for tl in text_lines:
+            tb = tl.bbox
+            inter = _overlap_area(ob, tb)
+            if inter <= 0:
+                continue
+            ta = max((tb[2] - tb[0]) * (tb[3] - tb[1]), 1e-6)
+            tcy = (tb[1] + tb[3]) / 2.0
+            # 命中判据：OCR 行中心落在文本层行内，或垂直中心相近且水平有重叠，或覆盖比例 ≥ 20%
+            if (tb[1] - 3 <= ocy <= tb[3] + 3 and tb[0] - 3 <= (ob[0] + ob[2]) / 2 <= tb[2] + 3):
+                cands.append((inter, tl))
+            elif abs(tcy - ocy) <= max(3.0, 0.45 * max(oh, (tb[3] - tb[1]) or 1.0)) and inter / min(oa, ta) >= 0.15:
+                cands.append((inter, tl))
+            elif inter / oa >= 0.2:
+                cands.append((inter, tl))
+        if not cands:
+            continue
+        cands.sort(key=lambda x: -x[0])
+        # 只取主要匹配（避免一整行 OCR 覆盖多行时把相邻行的加粗误带过来）
+        top = cands[0][0]
+        picked = [tl for w, tl in cands if w >= top * 0.35][:4]
+        bolds = [tl.bold for tl in picked if tl.bold is not None]
+        shades = [tl.shaded for tl in picked if tl.shaded is not None]
+        centers = [tl.centered for tl in picked if tl.centered is not None]
+        sizes = [float(tl.size) for tl in picked if tl.size is not None]
+        fonts = [tl.font for tl in picked if tl.font]
+        got = False
+        if bolds:
+            ol.bold = any(bolds)
+            got = True
+        if shades:
+            ol.shaded = any(shades)
+            got = True
+        if centers:
+            ol.centered = any(centers)
+            got = True
+        if sizes:
+            ol.size = round(max(sizes), 1)
+            got = True
+        if fonts:
+            ol.font = max(set(fonts), key=fonts.count)
+            got = True
+        if got:
+            styled += 1
+    return styled
+
+
 def load_document(path: str, dpi: float = 200, force_ocr: bool = False,
                   progress: Optional[Callable[[int, int, str], None]] = None) -> Document:
     """加载文档。progress(done, total, message) 可选：OCR 逐页进度回调（界面进度条用）。"""
@@ -535,11 +613,14 @@ def load_document(path: str, dpi: float = 200, force_ocr: bool = False,
     for p in pdf:
         probe += p.get_text("text")
     chars_per_page = len("".join(probe.split())) / max(pdf.page_count, 1)
+    had_text_layer = chars_per_page >= 80
     need_ocr = force_ocr or chars_per_page < 80
+    forced_style = bool(force_ocr and had_text_layer)
 
     ocr_broken = False
     timeout_note = ""
     cap_note = ""
+    style_pages = 0
     for i, page in enumerate(pdf, start=1):
         if need_ocr and not ocr_broken:
             _notify(progress, i - 1, pdf.page_count, f"正在 OCR 第 {i}/{pdf.page_count} 页")
@@ -552,6 +633,14 @@ def load_document(path: str, dpi: float = 200, force_ocr: bool = False,
                         f"第 {i} 页尺寸/分辨率较大，OCR 已按上限 {info['w']}×{info['h']} px"
                         f"（等效 {info['eff_dpi']:.0f} DPI；设定 {dpi} DPI）渲染，以控制耗时。"
                     )
+                # 强制 OCR（或有字层的混合页）：保留文本层样式回填，文字仍以 OCR 为准
+                if lines:
+                    try:
+                        tlines = _text_layer_lines(page, i)
+                        if tlines and _merge_text_layer_styles(lines, tlines) > 0:
+                            style_pages += 1
+                    except Exception:
+                        pass
             except OCRTimeout as exc:
                 # 单页超时：判定引擎挂起，后续页不再调用 OCR，避免逐页重复等待超时
                 ocr_broken = True
@@ -570,11 +659,21 @@ def load_document(path: str, dpi: float = 200, force_ocr: bool = False,
     _notify(progress, pdf.page_count, pdf.page_count, "OCR 完成")
     doc.used_ocr = need_ocr and doc.ocr_pages > 0
     doc.kind = "scanned" if need_ocr else "text"
+    doc.forced_ocr = bool(forced_style and doc.ocr_pages > 0)
+    doc.ocr_style_pages = style_pages
     if need_ocr:
+        _mode_txt = "强制 OCR" if doc.forced_ocr else "扫描件"
         if timeout_note:
             doc.notes.append(
-                f"判定为扫描件（平均每页 {chars_per_page:.0f} 字符），OCR 因超时中止"
+                f"判定为{_mode_txt}（平均每页 {chars_per_page:.0f} 字符），OCR 因超时中止"
                 f"（完成 {doc.ocr_pages}/{pdf.page_count} 页）。"
+            )
+        elif doc.forced_ocr:
+            _sty = (f"，并用原文本层按位置回填加粗/底纹/字号样式（{style_pages} 页）用于“显著提示”类检查"
+                    if style_pages else "；原文本层样式未能回填，“免责条款是否加粗提示”类检查将转为人工确认")
+            doc.notes.append(
+                f"已按强制 OCR 模式逐页识别（{dpi} DPI，{doc.ocr_pages}/{pdf.page_count} 页）；"
+                f"文字以 OCR 结果为准{_sty}。"
             )
         else:
             doc.notes.append(

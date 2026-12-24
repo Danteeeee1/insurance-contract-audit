@@ -484,6 +484,38 @@ class LLMClient:
                                max_tokens=TASK_MAX_TOKENS["compare_claims"],
                                schema=_schema, accept=_accept, cache_check=_quote_ok)
 
+
+    def classify_clause_lines(self, system: str, user: str, ids: List[int]) -> Optional[Dict]:
+        """条款识别逐行标注：对一批行返回 {i, role, clause_no, title}。
+
+        校验：每条 i 属于本批、不重复；role 在合法集合内。缺失行由调用方补问/兜底。
+        """
+        allowed = {"chapter", "section", "clause_head", "title_cont", "body", "noise"}
+        id_set = set(int(x) for x in ids)
+
+        def _schema(p: Any) -> bool:
+            if not isinstance(p, dict) or not isinstance(p.get("lines"), list):
+                return False
+            seen = set()
+            for it in p.get("lines") or []:
+                if not isinstance(it, dict):
+                    return False
+                try:
+                    i = int(it.get("i"))
+                except (TypeError, ValueError):
+                    return False
+                if i not in id_set or i in seen:
+                    return False
+                role = str(it.get("role") or "").strip().lower()
+                if role not in allowed:
+                    return False
+                seen.add(i)
+            return bool(seen)
+
+        return self._call_json(system, user, task="clause_line",
+                               max_tokens=TASK_MAX_TOKENS["clause_line"],
+                               schema=_schema, accept=_schema, cache_check=_schema)
+
     def extract_checkpoints(self, system: str, user: str, source_text: str) -> Optional[Dict]:
         """审查要点提炼：从法规/监管条文提炼要点草案（evidence 必须逐字来自给定原文）。"""
         def _schema(p: Any) -> bool:
