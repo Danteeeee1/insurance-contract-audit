@@ -121,6 +121,51 @@ def build_mock_response(system: str, user: str) -> Any:
     if "复核专家" in sys_txt:
         return {"items": _items_for_review(usr)}
 
+    # 1.5) LLM 通读合同内容选包（classify.llm_select_packs）
+    if "合同内容选包助手" in sys_txt:
+        content = ""
+        m = re.search(r"【合同内容】[^\n]*\n(.+?)(?:\n\n|\Z)", usr, flags=re.S)
+        if m:
+            content = m.group(1)
+        else:
+            m2 = re.search(r"【分段通读结果】[^\n]*\n(.+?)(?:\n\n|\Z)", usr, flags=re.S)
+            content = m2.group(1) if m2 else usr
+        quote = ""
+        for ln in content.splitlines():
+            t2 = ln.strip()
+            if len(t2) >= 4 and not t2.startswith("[第"):
+                q = re.sub(r"^(?:\d+[.、．]\s*)?", "", t2)
+                if len(q) >= 4:
+                    quote = q[:80]
+                    break
+        if not quote and m2:
+            mq = re.search(r"引文：([^；\n]+)", content)
+            if mq and len(mq.group(1).strip()) >= 4:
+                quote = mq.group(1).strip()[:80]
+        if not quote:
+            quote = _first_line(content, 80) or "合同"
+        domain, packs = "保险", []
+        if "信用卡" in content:
+            domain, packs = "银行", ["bank_creditcard"]
+        elif any(k in content for k in ("借记卡", "开户及综合服务", "账户管理协议")):
+            domain, packs = "银行", []
+        elif any(k in content for k in ("借款合同", "贷款合同", "借款金额", "贷款人", "借款人")):
+            domain, packs = "银行", ["bank_loan"]
+        elif any(k in content for k in ("重大疾病保险", "重大疾病保险条款")):
+            domain, packs = "保险", ["critical_illness"]
+        elif any(k in content for k in ("医疗保险", "百万医疗", "医疗费用保险")):
+            domain, packs = "保险", ["medical"]
+        elif any(k in content for k in ("意外伤害保险", "意外险")):
+            domain, packs = "保险", ["accident"]
+        elif any(k in content for k in ("终身寿险", "定期寿险", "人寿保险")):
+            domain, packs = "保险", ["life"]
+        elif "机动车辆" in content or "车险" in content:
+            domain, packs = "保险", ["auto"]
+        elif "年金" in content:
+            domain, packs = "保险", ["annuity"]
+        return {"gate": "合同", "domain": domain, "packs": packs, "skip_checkpoints": [],
+                "reason": "mock 环境：通读合同内容后选包", "evidence": quote}
+
     # 2) 类型识别 / 要点包选择
     if "合同类型识别助手" in sys_txt:
         m = re.search(r"\n-\s*([A-Za-z0-9_]+)｜", usr)
@@ -285,6 +330,8 @@ class _Handler(BaseHTTPRequestHandler):
             task = "review"
         elif "合同类型识别助手" in system:
             task = "classify"
+        elif "合同内容选包助手" in system:
+            task = "llm_select"
         elif "要点包选择助手" in system:
             task = "route"
         elif "条款合规审查专家" in system:

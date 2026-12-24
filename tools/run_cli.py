@@ -8,7 +8,8 @@
   python tools/run_cli.py 合同.pdf --annotate          # 额外输出批注版 PDF 副本（原件不改）
   python tools/run_cli.py 合同.pdf --annotate-dir out/批注 --no-annot-summary
   python tools/run_cli.py 合同.docx --auto --no-llm --annotate   # Word 合同：自动选包 + 批注版 DOCX（意见书 MD + 台账 CSV + 批注 DOCX）
-  python tools/run_cli.py 合同.pdf --auto --ai-select --ai-review   # AI 参与选包 + AI 复核规则结论（需 API Key 或 LLM_MOCK=1）
+  python tools/run_cli.py 合同.pdf --auto --ai-review   # 大模型通读合同内容选包 + AI 复核规则结论（需 API Key 或 LLM_MOCK=1）
+  python tools/run_cli.py 合同.pdf --auto-offline --no-llm   # 原版离线规则自动选包（不调用模型，可完全离线）
 """
 from __future__ import annotations
 
@@ -35,7 +36,9 @@ def main():
     ap.add_argument("--packs", default="common,critical_illness",
                     help="逗号分隔的要点包名（不含 .yaml），如 common,medical / bank_general,bank_loan")
     ap.add_argument("--auto", action="store_true",
-                    help="自动识别合同类型并选包（忽略 --packs；低置信/非合同会报错退出）")
+                    help="由大模型通读合同内容选择要点包（需启用模型；忽略 --packs；模型失败/无结果时报错退出）")
+    ap.add_argument("--auto-offline", "--auto-rule", dest="auto_offline", action="store_true",
+                    help="原版离线规则自动选包（门控 + 名称区命中 + 正文词频 + 内容过滤；不调用大模型，可配合 --no-llm）")
     ap.add_argument("--dpi", type=int, default=220)
     ocr_g = ap.add_mutually_exclusive_group()
     ocr_g.add_argument("--force-ocr", dest="force_ocr", action="store_true", default=None,
@@ -51,7 +54,7 @@ def main():
     ap.add_argument("--no-batch", action="store_true",
                     help="关闭长文档上下文预算（T3；默认按 config.yaml 的 batch 段，≥25,000 字才启用）")
     ap.add_argument("--ai-select", action="store_true",
-                    help="AI 参与选包与适用性判断（与 --auto 同用；需启用模型；校验失败自动退回规则结果）")
+                    help="兼容旧参数：--auto 现在始终由大模型读取合同内容选包，无需额外指定")
     ap.add_argument("--ai-review", action="store_true",
                     help="AI 复核规则结论（降低误报；需启用模型；仅采信可回验原文/数值）")
     ap.add_argument("--ai-recheck-pass", action="store_true",
@@ -98,6 +101,11 @@ def main():
         # 支持多 provider / env 优先（LLM_API_KEY 等）/ LLM_MOCK=1 / 旧单段 llm 配置
         llm = LLMClient.from_config(llm_cfg)
         if not llm.enabled:
+            from core.llm import provider_problems as _provider_problems
+            _probs = _provider_problems(llm)
+            if _probs:
+                print("[模型] 未启用：config.yaml 的 llm.providers 无可用端点（" + "；".join(_probs) + "）；"
+                      "本次仅运行规则引擎。请检查 providers 的 api_key / api_key_env / base_url / model。")
             llm = None
 
     _ocr_cfg = all_cfg.get("ocr") or {}
@@ -111,20 +119,36 @@ def main():
     doc = load_document(args.file, dpi=args.dpi, force_ocr=force_ocr)
     skip_map = {}
     res = None
-    if args.auto:
-        res = classify_loaded(doc, llm=llm, ai_select=args.ai_select)
-        ai_info = (res.evidence or {}).get("ai") or {}
-        if ai_info.get("ok"):
-            print(f"[AI选包] {'调整' if ai_info.get('changed') else '与规则一致'}："
-                  f"packs={ai_info.get('packs')} ｜ {ai_info.get('reason')}")
-            if ai_info.get("skip_checkpoints"):
-                print("[AI不适用] " + "、".join(
-                    f"{x['id']}({x['reason']})" for x in ai_info["skip_checkpoints"]))
-        elif ai_info:
-            print(f"[AI选包] 未采纳：{ai_info.get('error')}")
+    if args.auto and args.auto_offline:
+        print("[错误] --auto（大模型选包）与 --auto-offline（原版离线规则选包）只能二选一。")
+        return 2
+    if args.auto or args.auto_offline:
+        if args.auto_offline:
+            # 原版离线规则自动选包：不调用模型；模型若启用也不参与选包
+            res = classify_loaded(doc, llm=None, ai_select=False)
+            print(f"[离线自动选包] 规则匹配（原版）：门控={res.gate} 领域={res.domain} 置信度={res.confidence} 业务包={res.business_packs}")
+        else:
+            if llm is None or not getattr(llm, "enabled", False):
+                print("[错误] --auto 由大模型通读合同内容选包：请启用模型（去掉 --no-llm，并配置 config.yaml 或环境变量 API Key/端点），"
+                      "或改用 --auto-offline 使用原版离线规则选包，或 --packs 手动指定要点包。")
+                return 2
+            res = classify_loaded(doc, llm=llm, ai_select=True)
+            ai_info = (res.evidence or {}).get("ai") or {}
+            if ai_info.get("ok"):
+                _mode = (f"分段通读全文 {ai_info.get('chunks')} 段"
+                         if ai_info.get("mode") == "chunked" else "通读合同全文")
+                print(f"[大模型选包] {_mode}：packs={ai_info.get('packs')} ｜ {ai_info.get('reason')}")
+                if ai_info.get("evidence"):
+                    print(f"[大模型选包] 依据原文：{str(ai_info.get('evidence'))[:100]}")
+                if ai_info.get("skip_checkpoints"):
+                    print("[不适用要点] " + "、".join(
+                        f"{x['id']}({x['reason']})" for x in ai_info["skip_checkpoints"]))
+            else:
+                print(f"[大模型选包] 失败：{ai_info.get('error') or '模型未返回有效结果'}"
+                      "（未回退离线规则；可重试、改用 --auto-offline 或 --packs 手动指定）")
         names = list(res.packs)
         if not names:
-            print(f"自动选包未命中（gate={res.gate} domain={res.domain} primary={res.primary}）；请改用 --packs 手动指定。")
+            print(f"自动选包未命中（gate={res.gate} domain={res.domain} primary={res.primary}）；请改用 --auto-offline 或 --packs 手动指定。")
             return 2
         print(f"[识别] {res.domain} / {res.primary or '—'} / 置信度 {res.confidence} / 来源 {res.source} → {names}")
         skip_map = {x["id"]: x.get("reason", "") for x in (res.skip_checkpoints or [])}
@@ -137,8 +161,10 @@ def main():
         if args.ai_select:
             print("[AI选包] 仅在 --auto 自动识别模式下生效，本次已忽略。")
 
-    # 按文件内容筛选要点包：剔除与文件内容明显不符的包（错域 / 类型无内容支持）
-    if args.no_content_filter:
+    # 按文件内容筛选要点包（仅手动选包路径的提示性过滤；大模型选包路径不再用离线匹配筛选）
+    if res is not None and getattr(res, "source", "") == "llm":
+        kept_names, dropped, cinfo = list(names), [], {"applied": False, "note": "LLM 选包路径不启用离线内容筛选"}
+    elif args.no_content_filter:
         kept_names, dropped, cinfo = list(names), [], {"applied": False}
         print("[内容筛选] 已按 --no-content-filter 关闭")
     else:
@@ -222,7 +248,8 @@ def main():
     if res is not None:
         meta["contract_type"] = " + ".join(res.business_packs or []) or res.primary or res.domain
         meta["confidence"] = res.confidence
-        meta["route_source"] = {"rule": "自动识别（规则）", "rule+llm": "自动识别（规则+模型复核）",
+        meta["route_source"] = {"llm": "大模型选包（通读合同全文）", "rule": "离线规则自动选包（原版）",
+                                "rule+llm": "自动识别（规则+模型复核）",
                                 "rule+ai": "自动识别（规则+AI）"}.get(res.source, res.source)
     if n_rev:
         meta["ai_review"] = f"复核 {n_rev} 条，改判 {n_ovt} 条（误报降级）"

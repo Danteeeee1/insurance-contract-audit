@@ -35,8 +35,9 @@ S4_DIR = os.path.join(SAMPLE_DIR, "step4")
 PUB_DIR = os.path.join(SAMPLE_DIR, "public_contracts", "loan_guarantee")
 CONFIG_PATH = os.path.join(ROOT, "config.yaml")
 
-_SRC_LABEL = {"rule": "自动识别（规则）", "rule+llm": "自动识别（规则+模型复核）",
-              "rule+ai": "自动识别（规则+AI）", "manual": "人工选包"}
+_SRC_LABEL = {"llm": "大模型选包（通读合同内容）", "rule": "自动识别（规则·兼容旧评测）",
+              "rule+llm": "自动识别（规则+模型复核）", "rule+ai": "自动识别（规则+AI）",
+              "manual": "人工选包"}
 
 
 def _load_manifest():
@@ -121,7 +122,7 @@ def run_sample(sid, mode, llm, flags, out_dir, regs, pmap, manifest):
         full = run_audit_file(path, cps, name=os.path.basename(path), llm=llm, use_llm=True,
                               ai_review=flags["review"], ai_recheck_pass=flags["recheck"],
                               ai_advice=flags["advice"], skip_checkpoints=skip_map,
-                              meta_extra=meta_extra, doc=doc, content_filter=True)
+                              meta_extra=meta_extra, doc=doc, content_filter=(route.source != "llm"))
 
     # ---- manifest 真值门禁（规则基线）
     exp = list((item.get("expected") or {}).get("rule") or [])

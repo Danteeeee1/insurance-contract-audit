@@ -201,7 +201,7 @@ def process(target, llm, regs, pmap, batch_cfg, out_dir, use_llm=True):
 
         cps = load_checkpoints([pmap[f]["path"] for f in packs], regs)
         skip_map = {}
-        if set(packs) == set(route.packs or []) and route.source in ("rule+ai",):
+        if set(packs) == set(route.packs or []) and route.source in ("rule+ai", "llm"):
             skip_map = {x["id"]: x.get("reason", "") for x in (route.skip_checkpoints or [])}
         meta_extra = {
             "packs": "、".join(str((pmap.get(f) or {}).get("label") or f) for f in packs),
@@ -217,7 +217,7 @@ def process(target, llm, regs, pmap, batch_cfg, out_dir, use_llm=True):
         r = pipeline.run_audit_file(path, cps, name=os.path.basename(path), llm=llm if use_llm else None,
                                     use_llm=use_llm, ai_review=use_llm, ai_recheck_pass=use_llm,
                                     ai_advice=use_llm, skip_checkpoints=skip_map, meta_extra=meta_extra,
-                                    doc=doc, batch=batch_cfg, content_filter=True)
+                                    doc=doc, batch=batch_cfg, content_filter=(route.source != "llm"))
         rec["summary"] = r["summary"]
         rec["ai_stats"] = r["ai_stats"]
         rec["used_llm"] = r["used_llm"]

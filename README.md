@@ -1,7 +1,7 @@
 # 合同条款智能预审助手 v0.3（保险 + 银行）
 
 上传合同 **PDF / 扫描件 / Word 文档（.docx）** → 选择要点包（保险险种包 / 银行通用+业务包） → 输出预审意见：**结论锚定原文（PDF 按页码+坐标框，DOCX 按段落号+字符区间）、依据可回溯（法规+条号）、风险分级**，每次审查**四导出**：预审意见书 DOCX、预审意见书 Markdown、审查台账 CSV，以及直接在原件副本上批注的批注版 PDF / 批注版 DOCX（原件不动）。
-解析、OCR、规则判定全部在本机完成，**断网可用**；**PDF / 图片默认强制逐页 OCR**（含带文本层的电子 PDF，字层仅回填加粗/底纹样式）；大模型可选参与**条款识别逐行判定**、语义判定、**选包与适用性判断**、**规则结论复核**，可在侧栏一键开关。
+解析、OCR、规则判定全部在本机完成，**断网可用**；**PDF / 图片默认强制逐页 OCR**（含带文本层的电子 PDF，字层仅回填加粗/底纹样式）；大模型用于**通读合同内容选包**（自动模式唯一选包方式）、**条款识别逐行判定**、语义判定与**规则结论复核**，可在侧栏一键开关。
 
 > **v0.3 银行扩展（2026-12-16）**：围绕上海银行「智能法审系统」需求，新增银行合同法规 **66 条**（全部与官方原文逐字核对）与 **4 个 schema v2 要点包共 90 条要点**（银行通用 30 + 借款 20 + 担保 20 + 信用卡 20）。原保险 65 条法规 / 8 包 110 条要点保持兼容。
 
@@ -124,6 +124,8 @@ B 通道面对的是监管最高发的风险点：**隐瞒限制条件、夸大�
 
 侧栏「大模型（可选）」提供五个开关：`启用语义审查`、`AI 参与选包与适用性判断`、`AI 复核规则结论（降低误报）`、`AI 反查规则通过项（降低漏报）`、`AI 预审需人工确认项`。后四个仅在启用大模型并填写 API Key 时生效（关闭大模型时自动禁用）；「自动识别」结果卡会显示 AI 选包是否调整、依据原文与跳过的要点（跳过清单可逐条取消，红线/高等级须确认后才生效），调整后须勾选人工确认才能开始审查。结果卡逐条展示「采纳 AI 建议 / 驳回建议」与「AI 跳过清单」，采纳后即时更新指标、意见书、台账与批注版。选包结果按「文件哈希 + 模型 + 提示词版本（`AI_ROUTE_VERSION`）」缓存。侧栏「模型参数」里可改 Base URL / 模型名，提供「保存到本机配置」与「测试 API 连接」：「测试 API 连接」用当前输入发一次最小请求（`max_tokens=5`，不发送合同内容），显示耗时与可读错误（401 Key 无效、402 余额不足、404 地址/模型不存在、超时等），不保存配置。
 
+> **配置诊断与界面 Key 兜底**：若 `config.yaml` 含有 `llm.providers` 段但其中没有可用端点（例如仍保留示例里的内网地址 / 占位模型名，或 `api_key_env` 指向的环境变量未设置），程序优先读 `providers`，界面填写的 API Key 原本不会生效。现在会：（1）`core/llm.py::LLMClient.from_ui_or_providers` 检测到 `providers` 全不可用且界面填了 API Key 时，自动用界面 API Key / Base URL / 模型名按单段配置**兜底运行**，并在侧栏与「测试 API 连接」处蓝字提示正在兜底；（2）界面未填 Key 时，侧栏与测试按钮直接给出黄色诊断，列出每个 provider 的缺项（缺 API Key / Base URL / 模型名 / 不可用原因），并提示「存在 providers 时界面 Key 不生效」及修复方式；（3）`providers` 中有可用端点时仍以 `providers` 为准（界面字段不覆盖）；「保存到本机配置」后若仍保留 `providers` 会有提示；CLI 在 `providers` 全不可用时也会打印缺项说明。
+
 | Tab | 作用 |
 | --- | --- |
 | 审查结果 | 上传/样例 → 指标卡（红线不合规、不合规、疑似缺失、需人工确认、通过）→ 逐条展开：问题说明 / 原文锚点 / 依据原文 / 修改建议 → **四导出按钮**：①意见书 DOCX ②意见书 Markdown ③审查台账 CSV ④批注版 PDF（DOCX 通道为批注版 DOCX）；可核对 OCR 识别文本与条款切分结果 |
@@ -165,7 +167,8 @@ python tools/run_cli.py 合同.pdf --packs common,medical --no-llm --annotate
 python tools/run_cli.py 合同.pdf --auto --ai-select --ai-review --ai-recheck-pass --ai-advice   # 全部 AI 增强（需 API Key）
 python tools/run_cli.py 合同.pdf --annotate --annotate-dir out/批注 --no-annot-summary
 python tools/run_cli.py 合同.pdf --annotate --no-annotate-review              # 默认批注需人工确认（与界面默认勾选一致）；--no-annotate-review 可仅框问题项
-python tools/run_cli.py 合同.docx --auto --no-llm   # DOCX 通道：自动识别合同类型并选包；--annotate 同时输出批注版 DOCX
+python tools/run_cli.py 合同.docx --auto --ai-review --out out/  # 自动模式：大模型通读合同内容选包（需启用模型）
+python tools/run_cli.py 合同.docx --auto-offline --no-llm --out out/  # 自动选包（原版离线规则匹配，不调用模型；亦可 --packs 手动指定)
 python tools/run_cli.py 合同.docx --packs common,bank_general,bank_loan   # 审查前按文件内容筛选：银行合同自动剔除错域包 common，并打印原因
 python tools/run_cli.py 合同.docx --packs common --no-content-filter       # 关闭内容筛选（兼容旧行为；所选包全部不符时退出码 2）
 # 输出文件名（四导出）：<原名>_意见书.docx / <原名>_意见书.md / <原名>_台账.csv，--annotate 再加 <原名>_批注版.docx|pdf
@@ -277,6 +280,7 @@ insurance_audit/
 
 ## 六、离线与联网
 
+- **大模型通读合同内容选包（2026-12-24）**：自动模式默认由 `core/classify.py::llm_select_packs` 把合同正文全文（超长按段逐段）送模型通读，选业务包并输出逐字原文引文回验；模型失败/无模型时不回退规则，转人工重试或手动指定。**原版离线规则匹配保留为可选项**：界面「自动选包方式 → 离线规则匹配（原版）」或 CLI `--auto-offline`（可与 `--no-llm` 同用，完全离线，走门控+名称区+正文词频+内容过滤）；手动指定模式不变。
 - **强制 OCR（2026-12-24）**：PDF / 图片默认逐页 OCR（`config.yaml` 的 `ocr.force: true`，界面侧栏默认勾选，CLI 默认开、`--no-force-ocr` 可关）；电子 PDF 的文本层仅用于按坐标回填加粗/底纹/字号/字体样式，文字仍以 OCR 为准；Word（DOCX）为原生文本，直接解析不经过 OCR。
 - **条款识别逐行 LLM（2026-12-24）**：启用大模型且 `clause.llm_every_line: true`（默认）时，正文每一行（剔除目录）都按批送模型判定角色（chapter/section/clause_head/title_cont/body/noise），每行必须有模型标签；缺失行补问，仍失败的行规则兜底；全部失败/明显退化回退规则切分并留痕。
 - **完全离线**：PDF 解析、扫描件 OCR、条款切分、规则判定、报告生成。OCR 模型（RapidOCR + onnxruntime）随 pip 包安装在本地，首次运行不下载任何文件。

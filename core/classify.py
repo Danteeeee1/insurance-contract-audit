@@ -26,7 +26,7 @@ from .registry import DATA_DIR, PACK_DIR, list_packs
 
 TYPES_PATH = os.path.join(DATA_DIR, "contract_types.yaml")
 PROMPT_VERSION = "classify-v1"
-AI_ROUTE_VERSION = "ai-route-v1"
+AI_ROUTE_VERSION = "llm-select-v1"
 
 _NORM_RE = re.compile(r"[\s\u3000\uf000-\uf0ff．.·•…⋯]+")
 _CFG_CACHE: Dict[tuple, dict] = {}
@@ -1102,6 +1102,304 @@ def ai_route(doc, result: ClassifyResult, llm, cfg: Optional[dict] = None) -> Cl
         return new
     except Exception as exc:
         return _ai_meta(result, {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:160]})
+
+
+# ------------------------------------------------------------------ LLM 通读全文选包（唯一自动选包路径）
+LLM_SELECT_SYSTEM = (
+    "你是银行与保险合同审查的合同内容选包助手。请通读给出的合同正文内容，判断它是否属于正式合同、所属领域，"
+    "并从【要点包清单】中选择真正适用于本合同的业务包（0–3 个），同时可列出因产品形态/险种不同而不适用的个别要点。\n"
+    "硬性规则：\n"
+    "1. 必须依据合同正文本身判断（标题、当事人、权利义务、保险责任/借款/信用卡条款、产品名称与条款结构等），"
+    "不得依据文件名或猜测；不要假设未在正文出现的内容。\n"
+    "2. packs 只能从【要点包清单】里“业务包”的英文 id（文件名去掉 .yaml）中选择；通用包（common / bank_general）"
+    "由系统随领域自动附带，不要写进 packs。宁缺毋滥：只选正文确实对应的业务包，最多 3 个；同一合同只能选同一领域业务包。\n"
+    "   示例：机动车辆保险只选 auto，不要再选 property_liability；银行借记卡章程/个人开户及综合服务协议/借记卡章程等"
+    "属于银行通用合同，packs 可为空（由系统带 bank_general）；只有信用卡领用合约/信用卡章程才选 bank_creditcard；"
+    "借款合同仅在正文有独立担保专章/担保条款时才追加 bank_guarantee。\n"
+    "3. gate 只能是“合同”或“非合同”（判例、监管处罚文书、公告、费率表等为非合同）。gate=合同 时 domain 必须是"
+    "配置中的领域（保险 / 银行）；gate=非合同 时 domain 填“未知”且 packs 为空数组。\n"
+    "4. skip_checkpoints 只能列出最终选中包（packs + 该领域通用包）内的要点 id，且仅在明确因产品形态/险种不适用时"
+    "填写（只是条款缺失、拿不准或有争议的不要写，交后续审查）。\n"
+    "5. evidence 必须逐字摘自【合同内容】原文（可摘 1–2 句，合计不超过 160 字），不得改写、拼接、编造；"
+    "即使 gate=非合同 或 packs 为空，也必须给出能说明合同性质/产品类型/非合同属性的原文。\n"
+    "6. 输出严格 JSON：{\"gate\":\"合同|非合同\",\"domain\":\"保险|银行|混合|未知\",\"packs\":[\"auto\"],"
+    "\"skip_checkpoints\":[{\"id\":\"GEN-006\",\"reason\":\"不超过40字\"}],\"reason\":\"不超过100字\",\"evidence\":\"逐字原文\"}"
+)
+
+_LLM_SELECT_CACHE_PREFIX = "llmselect|"
+
+
+def _full_contract_content(doc) -> str:
+    """合同正文全文（剔除目录页/目录行与置顶摘要页，保留条款正文顺序）。"""
+    try:
+        lines = list(doc.body_lines)
+    except Exception:
+        lines = [l for l in (getattr(doc, "lines", None) or []) if not getattr(l, "is_toc", False)]
+    return "\n".join(str(getattr(l, "text", "") or "") for l in lines
+                     if str(getattr(l, "text", "") or "").strip())
+
+
+def _select_catalog_text(cat: dict) -> str:
+    generals = [v for v in cat.values() if v["pack_type"] == "通用"]
+    business = [v for v in cat.values() if v["pack_type"] != "通用"]
+    parts = []
+    for title, group in (("通用包（系统按领域自动带，不要在 packs 中选择）", generals),
+                         ("业务包（packs 只能从以下 id 中选择）", business)):
+        parts.append("■ " + title)
+        for v in group:
+            cps_txt = "；".join(f"{c['id']} {c['title']}" for c in v["checkpoints"])
+            parts.append(f"- {v['id']}［{v['domain']}］{v['label']}：{v['definition']}\n  要点：{cps_txt}")
+    return "\n".join(parts)
+
+
+def _llm_max_ctx(llm) -> int:
+    try:
+        router = getattr(llm, "router", None)
+        p = router.primary_provider() if router is not None and hasattr(router, "primary_provider") else None
+        mc = int(getattr(p, "max_ctx", 0) or 0) if p is not None else 0
+        return mc if mc > 512 else 32768
+    except Exception:
+        return 32768
+
+
+def _split_contract_chunks(text: str, max_chars: int) -> List[str]:
+    """按行边界把合同正文切成不超过 max_chars 字符的片段（保序、尽量不拆行）。"""
+    max_chars = max(1200, int(max_chars))
+    out: List[str] = []
+    cur: List[str] = []
+    used = 0
+    for line in text.splitlines():
+        ln = line
+        while len(ln) > max_chars:
+            if cur:
+                out.append("\n".join(cur)); cur, used = [], 0
+            out.append(ln[:max_chars])
+            ln = ln[max_chars:]
+        add = len(ln) + 1
+        if cur and used + add > max_chars:
+            out.append("\n".join(cur)); cur, used = [], 0
+        cur.append(ln); used += add
+    if cur:
+        out.append("\n".join(cur))
+    return out or [""]
+
+
+def _call_llm_route_cached(llm, system: str, user: str) -> Tuple[Optional[Dict], str]:
+    """调用模型选包接口（带进程内缓存）；返回 (dict|None, error)。"""
+    key = _LLM_SELECT_CACHE_PREFIX + AI_ROUTE_VERSION + "|" + hashlib.sha1(
+        (system + "||" + user).encode("utf-8")).hexdigest()
+    if key in _LLM_CACHE:
+        return _LLM_CACHE[key], ""
+    err = ""
+    parsed = None
+    try:
+        if hasattr(llm, "route_packs"):
+            parsed = llm.route_packs(system, user)
+        elif hasattr(llm, "_chat"):
+            parsed = _parse_json_loose(llm._chat(system, user))
+    except Exception as exc:
+        err = f"{type(exc).__name__}: {exc}"
+    else:
+        err = str(getattr(llm, "last_error", "") or "")
+    if isinstance(parsed, dict):
+        _LLM_CACHE[key] = parsed
+        return parsed, ""
+    return None, (err or "模型未返回有效 JSON")
+
+
+def _llm_select_fail(doc, msg: str, gate: str = "存疑") -> ClassifyResult:
+    """LLM 选包失败：不退回离线规则匹配；返回失败结果要求重试或人工选包。"""
+    note = f"大模型选包失败：{msg}；未回退到离线词表/词频匹配，请重试或改用手动指定要点包。"
+    return ClassifyResult(
+        domain="未知", gate=gate, business_packs=[], packs=[], primary="",
+        confidence="低", needs_confirm=True, source="llm",
+        evidence={"ai": {"ok": False, "error": msg},
+                  "rules": [], "notes": [note]},
+    )
+
+
+def llm_select_packs(doc, llm, cfg: Optional[dict] = None, *,
+                     content_override: Optional[str] = None) -> ClassifyResult:
+    """让大模型通读合同内容选择要点包（不使用离线词表/词频匹配，失败也不回退规则结果）。
+
+    - 输入：合同正文全文（剔除目录/置顶摘要）+ 12 个要点包目录；
+      文本超过模型上下文预算时，先按段逐段通读（每段均由模型阅读并给出判断/引文），
+      再汇总分段结果做最终选包（仍以全文原文做引文回验）；
+    - 校验：gate/domain/packs 合法、业务包落在一级目录内、引文逐字出自合同正文、skip 要点白名单；
+    - 返回：source="llm"（界面/CLI 显示「大模型选包」），evidence.ai 记录 ok/mode/chunks/reason/evidence；
+      失败时 gate="存疑"（文本过短为"文本不足"）、无要点包、needs_confirm=True，由人工重试或手选。
+    """
+    try:
+        if cfg is None:
+            cfg = _get_cfg()
+        if not cfg:
+            return _llm_select_fail(doc, "类型配置 contract_types.yaml 不可用")
+        if llm is None or not getattr(llm, "enabled", False):
+            return _llm_select_fail(doc, "未启用大模型（请启用大模型并开启“由模型读取合同内容选包”，或切换手动指定）")
+        full = content_override if content_override is not None else _full_contract_content(doc)
+        src_norm_base = _norm(full)
+        if len(src_norm_base) < 30:
+            return _llm_select_fail(doc, "合同正文文本不足（少于 30 个有效字符），无法选包", gate="文本不足")
+        cat = pack_catalog(cfg)
+        if not cat:
+            return _llm_select_fail(doc, "要点包目录为空")
+        cat_text = _select_catalog_text(cat)
+        max_ctx = _llm_max_ctx(llm)
+        budget = max(1800, int(max_ctx * 0.8) - len(LLM_SELECT_SYSTEM) - len(cat_text) - 1400)
+        mode, parsed, err = "fulltext", None, ""
+        n_chunks = 1
+        if len(full) <= budget:
+            user = (f"【要点包清单】\n{cat_text}\n\n"
+                    f"【合同内容】（正文全文，共 {len(full)} 字）\n{full}\n\n"
+                    "请通读合同内容后输出 JSON（packs 只能选业务包 id；evidence 必须逐字来自合同内容）。")
+            parsed, err = _call_llm_route_cached(llm, LLM_SELECT_SYSTEM, user)
+        else:
+            mode = "chunked"
+            chunk_budget = max(2500, int(max_ctx * 0.55) - len(LLM_SELECT_SYSTEM) - 900)
+            chunks = _split_contract_chunks(full, chunk_budget)
+            n_chunks = len(chunks)
+            notes_parts: List[str] = []
+            chunk_fail = ""
+            for ci, ch in enumerate(chunks, start=1):
+                c_sys = (
+                    "你是合同内容选包助手。本次读取的是合同正文全文的第 " + str(ci) + "/" + str(n_chunks) +
+                    " 段；请只通读本段内容，输出 JSON：{\"gate\":\"合同|非合同\",\"domain\":\"保险|银行|混合|未知\","
+                    "\"packs\":[\"本段可判断出的业务包 id，可空\"],\"skip_checkpoints\":[],"
+                    "\"reason\":\"本段体现的合同性质/产品类型/险种线索摘要（不超过80字）\","
+                    "\"evidence\":\"本段逐字原文引文（不超过120字）\"}。\n"
+                    "evidence 必须逐字摘自本段原文；packs 无把握可给空数组；最终选择由后续综合全文决定。"
+                )
+                c_user = (f"【合同内容】（第 {ci}/{n_chunks} 段，共 {len(ch)} 字）\n{ch}\n\n"
+                          "请通读本段后输出 JSON。")
+                cp, cerr = _call_llm_route_cached(llm, c_sys, c_user)
+                if not isinstance(cp, dict):
+                    chunk_fail = f"第 {ci}/{n_chunks} 段通读失败：{cerr or '模型无有效响应'}"
+                    break
+                cq = str(cp.get("evidence") or "").strip()
+                cq_ok = _match_source_quote(cq, src_norm_base, _loose_norm(full))
+                notes_parts.append(
+                    f"[第 {ci}/{n_chunks} 段] gate={cp.get('gate') or '—'} domain={cp.get('domain') or '—'} "
+                    f"packs={'、'.join(str(x) for x in (cp.get('packs') or []) if str(x).strip()) or '无'}；"
+                    f"摘要：{str(cp.get('reason') or '').strip()[:160]}；"
+                    f"引文：{cq_ok or '（本段引文未通过逐字回验，仅作参考）'}")
+                if n_chunks > 8 and ci == 8:
+                    notes_parts.append(f"（其余 {n_chunks - 8} 段已通读，略）")
+            if chunk_fail:
+                return _llm_select_fail(doc, chunk_fail)
+            final_user = (f"【要点包清单】\n{cat_text}\n\n"
+                          f"【分段通读结果】（模型已逐段通读合同全文共 {n_chunks} 段，以下为各段判断与原文引文）\n"
+                          + "\n".join(notes_parts) +
+                          "\n\n请综合以上全文分段通读结果，最终选择适用于本合同的业务包；"
+                          "evidence 必须逐字摘自合同原文（可引用上文任一段引文或合同原句），输出 JSON。")
+            parsed, err = _call_llm_route_cached(llm, LLM_SELECT_SYSTEM, final_user)
+        if not isinstance(parsed, dict):
+            return _llm_select_fail(doc, err or "模型未返回有效 JSON")
+
+        # ---------------- 校验 gate / domain / packs / 引文 / skip
+        gate_raw = str(parsed.get("gate") or "").strip()
+        if gate_raw not in ("合同", "非合同"):
+            return _llm_select_fail(doc, f"gate 非法（{gate_raw[:20] or '空'}）")
+        gate = gate_raw
+        chosen: List[str] = []
+        if gate == "合同":
+            if not isinstance(parsed.get("packs"), list):
+                return _llm_select_fail(doc, "gate=合同 但缺少 packs 数组")
+            for x in parsed.get("packs") or []:
+                pid = _pack_id(str(x or "").strip())
+                meta = cat.get(_pack_file(pid))
+                if meta and meta["pack_type"] != "通用" and pid not in chosen:
+                    chosen.append(pid)
+            chosen = chosen[:3]
+            if chosen:
+                dom0 = cat[_pack_file(chosen[0])]["domain"]
+                chosen = [p for p in chosen if cat[_pack_file(p)]["domain"] == dom0]
+                domain = dom0
+            else:
+                d_raw = str(parsed.get("domain") or "").strip()
+                valid_doms = list((cfg.get("domains") or {}).keys())
+                if d_raw in valid_doms:
+                    domain = d_raw
+                else:
+                    return _llm_select_fail(
+                        doc, f"gate=合同 且 packs 为空时 domain 必须是 {'/'.join(valid_doms)}（模型返回：{d_raw[:12] or '空'}）")
+        else:
+            chosen = []
+            domain = "未知"
+
+        ev_raw = str(parsed.get("evidence") or "").strip()
+        ev_hit = _match_source_quote(ev_raw, src_norm_base, _loose_norm(full))
+        if not ev_hit:
+            # 引文回验失败：重试一次（附提醒，缓存键不同）
+            if mode == "fulltext":
+                retry_user = (f"【要点包清单】\n{cat_text}\n\n【合同内容】（正文全文，共 {len(full)} 字）\n{full}\n\n"
+                              "上一轮 evidence 未能逐字在【合同内容】中定位；本次 evidence 必须原样连续摘录合同原文"
+                              "（不得改写、拼接、省略或加省略号），输出 JSON。")
+                parsed2, err2 = _call_llm_route_cached(llm, LLM_SELECT_SYSTEM, retry_user)
+                if isinstance(parsed2, dict):
+                    ev_hit = _match_source_quote(str(parsed2.get("evidence") or "").strip(),
+                                                 src_norm_base, _loose_norm(full))
+                    if ev_hit:
+                        parsed = parsed2
+            if not ev_hit:
+                return _llm_select_fail(doc, "evidence 引文回验未通过（并非合同正文逐字原文）")
+
+        allowed_files: List[str] = []
+        if gate == "合同":
+            allowed_files = [_pack_file(p) for p in chosen]
+            gp = ((cfg.get("domains") or {}).get(domain) or {}).get("general_pack")
+            if gp and gp not in allowed_files:
+                allowed_files.append(gp)
+        skip_out: List[dict] = []
+        seen = set()
+        for item in parsed.get("skip_checkpoints") or []:
+            if not isinstance(item, dict):
+                continue
+            cid = str(item.get("id") or "").strip()
+            reason = str(item.get("reason") or "").strip()[:80]
+            if not cid or not reason or cid in seen:
+                continue
+            hit = next((f for f in allowed_files
+                        if any(c["id"] == cid for c in cat.get(f, {}).get("checkpoints", []))), "")
+            if not hit:
+                continue
+            skip_out.append({"id": cid, "reason": reason, "pack": hit})
+            seen.add(cid)
+            if len(skip_out) >= 20:
+                break
+
+        res = ClassifyResult(
+            domain=domain, gate=gate,
+            business_packs=chosen if gate == "合同" else [],
+            primary=(chosen[0] if chosen and gate == "合同" else ""),
+            confidence=("高" if gate == "合同" else "低"),
+            needs_confirm=(gate != "合同"),
+            source="llm",
+            skip_checkpoints=skip_out if gate == "合同" else [],
+        )
+        res.packs = resolve_packs(res, cfg=cfg)
+        reason = str(parsed.get("reason") or "").strip()[:160]
+        notes = [
+            f"要点包由大模型通读合同内容后选择（{'分段全文通读 ' + str(n_chunks) + ' 段' if mode == 'chunked' else '正文全文'}，"
+            "未使用离线词表/词频匹配）。"
+            + (f" 选包理由：{reason}" if reason else "")
+        ]
+        if skip_out:
+            notes.append("模型判定不适用要点：" + "、".join(f"{x['id']}（{x['reason']}）" for x in skip_out[:6])
+                         + ("…" if len(skip_out) > 6 else ""))
+        res.evidence = {
+            "ai": {
+                "ok": True, "mode": mode, "chunks": n_chunks, "gate": gate, "domain": domain,
+                "packs": list(res.business_packs), "skip_checkpoints": skip_out,
+                "reason": reason, "evidence": ev_hit[:200], "changed": False,
+                "source": "llm_full_contract",
+            },
+            "llm_select": {"content_chars": len(full), "chunked": mode == "chunked", "chunks": n_chunks},
+            "rules": [],
+            "notes": notes,
+        }
+        return res
+    except Exception as exc:
+        return _llm_select_fail(doc, f"{type(exc).__name__}: {exc}")
 
 
 # ------------------------------------------------------------------ 配置校验

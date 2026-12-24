@@ -145,19 +145,25 @@ def cfg_save_llm(api_key: str, base_url: str, model: str,
         yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
 
 
-def _make_llm(use_llm: bool, cfg_llm: dict, api_key: str = "", base_url: str = "", model: str = ""):
-    """按配置构造模型客户端：providers 多端点 / 旧单段 UI 字段 / LLM_MOCK=1；不可用返回 None。"""
+def _make_llm_ex(use_llm: bool, cfg_llm: dict, api_key: str = "", base_url: str = "", model: str = ""):
+    """按配置构造模型客户端并返回诊断：(client|None, info)。
+
+    - llm.providers 有可用端点 → 用 providers（界面字段不参与）；
+    - providers 全不可用但界面填了 API Key → 用界面 Key/Base URL/模型按单段配置兜底（info.fallback=True）；
+    - providers 全不可用且界面没填 Key → None，并在 info.diag 说明各 provider 缺项与修复方式。
+    """
     if not use_llm:
-        return None
-    cfg_llm = cfg_llm or {}
+        return None, {"mode": "none", "fallback": False, "providers_present": False, "problems": [], "diag": ""}
     try:
-        if isinstance(cfg_llm.get("providers"), list) and cfg_llm.get("providers"):
-            cli = LLMClient.from_config(cfg_llm)
-        else:
-            cli = LLMClient(api_key=api_key or "", base_url=base_url or "", model=model or "")
-        return cli if cli.enabled else None
-    except Exception:
-        return None
+        return LLMClient.from_ui_or_providers(cfg_llm, api_key=api_key, base_url=base_url, model=model)
+    except Exception as exc:
+        return None, {"mode": "none", "fallback": False, "providers_present": False, "problems": [],
+                      "diag": f"模型客户端构造失败：{type(exc).__name__}: {exc}"}
+
+
+def _make_llm(use_llm: bool, cfg_llm: dict, api_key: str = "", base_url: str = "", model: str = ""):
+    """按配置构造模型客户端（含界面 API Key 兜底）；不可用返回 None。诊断用 _make_llm_ex。"""
+    return _make_llm_ex(use_llm, cfg_llm, api_key, base_url, model)[0]
 
 
 @st.cache_resource(show_spinner=False)
@@ -269,7 +275,8 @@ def _adopt_advice(r: dict, f, sug: str) -> None:
 
 
 _SRC_LABEL = {
-    "rule": "自动识别（规则）",
+    "llm": "大模型选包（通读合同内容）",
+    "rule": "离线规则自动选包（原版）",
     "rule+llm": "自动识别（规则+模型复核）",
     "rule+ai": "自动识别（规则+AI）",
     "manual": "人工确认/选定",
@@ -291,16 +298,16 @@ def _state_id(uf, seen: dict) -> str:
 
 
 def _classify_upload(uf, dpi: int, force_ocr: bool, llm=None, llm_tag: str = "off",
-                     ai_select: bool = False, progress=None):
+                     ai_select: bool = False, offline_auto: bool = False, progress=None):
     """上传文件 → (内容哈希, ClassifyResult)。按「内容哈希 + 识别参数 + 模型」缓存，避免重复解析/OCR。
 
     缓存同时保存解析后的 Document，审查阶段直接复用（扫描件/图片不再二次 OCR，耗时减半）。
-    低置信且开启了模型时做一次受约束复核（core.classify.llm_refine）；开启“AI 参与选包”时由
-    core.classify.ai_route 复核业务包与适用性（校验/引文回验失败自动退回规则结果）。
+    offline_auto=True：使用原版离线规则自动选包（classify_document：门控/名称区/正文词频 + 内容过滤，不调用模型）；
+    否则 ai_select=True：大模型通读合同正文内容选包（llm_select_packs），失败不回退离线匹配。
     """
     data = uf.getvalue()
     h = _file_hash(data)
-    tag = f"{llm_tag}|dpi{dpi}|ocr{int(bool(force_ocr))}"
+    tag = f"{llm_tag}|dpi{dpi}|ocr{int(bool(force_ocr))}|off{int(bool(offline_auto))}"
     cache = st.session_state.setdefault("route_cache", {})
     ent = cache.get(h)
     if ent is None or ent.get("tag") != tag:
@@ -309,7 +316,10 @@ def _classify_upload(uf, dpi: int, force_ocr: bool, llm=None, llm_tag: str = "of
             f.write(data)
         try:
             doc = load_document(tmp, dpi=dpi, force_ocr=force_ocr, progress=progress)
-            res = classify_loaded(doc, llm=llm, ai_select=ai_select)
+            if offline_auto:
+                res = classify_loaded(doc, llm=None, ai_select=False)
+            else:
+                res = classify_loaded(doc, llm=llm, ai_select=ai_select)
         finally:
             try:
                 os.remove(tmp)
@@ -356,7 +366,7 @@ def _route_type_label(route, stem_label: dict) -> str:
 # ---------------------------------------------------------------------- header & 通道
 st.markdown("# 合同条款智能预审助手")
 st.markdown(
-    '<div class="small-note">上传合同 <b>PDF / 图片</b> 或 <b>Word（.docx）</b> → 自动识别合同类型并推荐要点包（可逐份改选）→ '
+    '<div class="small-note">上传合同 <b>PDF / 图片</b> 或 <b>Word（.docx）</b> → 大模型通读合同内容选择要点包（可逐份改选）→ '
     '系统给出预审意见：结论锚定原文（PDF 为页码+坐标框，DOCX 为段落号+字符区间）、依据可回溯、风险分级。'
     '<b>机器预审意见须经审查人员复核</b>，不构成法律意见。</div>',
     unsafe_allow_html=True,
@@ -386,16 +396,34 @@ with st.sidebar:
     st.markdown("### 审查配置")
     route_mode = st.radio(
         "选包方式", ["自动识别（推荐）", "手动指定"], index=0, horizontal=True,
-        help="自动：上传后识别合同类型 → 推荐要点包（通用包 + 业务包），可逐份增删；"
-             "低置信 / 非合同 / 混合类型不预选业务包，须人工确认。手动：完全沿用原有自选包方式。"
-             "无论自动推荐还是手动改选，审查前都会按文件内容复核要点包，剔除错域 / 内容未体现的包并在结果卡说明。",
+        help="自动：由大模型通读合同正文内容选择要点包（通用包随领域自动带 + 业务包），可逐份增删；"
+             "不使用离线词表/词频匹配来选包。模型未启用或失败时不自动选包，需手动指定。"
+             "手动：完全由人工选择要点包（审查前仍会做内容一致性的提示性过滤）。",
     )
     auto_mode = route_mode.startswith("自动")
 
     if auto_mode:
+        auto_engine = st.radio(
+            "自动选包方式",
+            ["大模型通读合同内容（推荐）", "离线规则匹配（原版）"],
+            index=0, horizontal=True, key="auto_engine",
+            help="大模型：由模型通读合同正文全文（超长分段通读后汇总）选择要点包，逐字引文回验，失败不回退规则；"
+                 "离线规则：原版离线自动选包（门控 + 名称区命中 + 正文词频 + 内容过滤），不调用大模型，可完全离线运行。",
+        )
+        auto_offline = auto_engine.startswith("离线")
+        auto_llm = not auto_offline
+    else:
+        auto_offline = False
+        auto_llm = False
+
+    if auto_mode:
         sel_packs = []
-        st.caption("自动模式：先识别合同类型再推荐要点包（识别粒度到要点包，不做产品级细类）；"
-                   "「通用包」随域自动带，业务包按名称区命中或正文兜底推荐。")
+        if auto_offline:
+            st.caption("自动模式（离线规则匹配·原版）：使用门控 + 名称区命中 + 正文词频选择要点包（通用包随领域自动带），"
+                       "审查前按文件内容过滤要点包；不调用大模型，可完全离线运行。")
+        else:
+            st.caption("自动模式（大模型通读合同内容）：通读合同正文全文后选择要点包（通用包随领域自动带，业务包最多 3 个）；"
+                       "模型不可用或失败时不回退规则，需重试或切换手动指定/离线规则匹配。")
     else:
         default_files = [f for f in ("common.yaml", "critical_illness.yaml") if f in pack_map]
         sel_packs = st.multiselect(
@@ -446,12 +474,12 @@ with st.sidebar:
     use_llm = st.toggle("启用语义审查", value=bool(cfg["llm"].get("enabled", True)),
                         help="关闭后仅为规则引擎结果，语义类要点自动转为人工确认。")
     ai_select_on = st.toggle(
-        "AI 参与选包与适用性判断",
+        "由大模型读取合同内容选包（替代离线匹配）",
         value=bool(cfg["llm"].get("ai_select", True)),
-        disabled=(not use_llm) or (not auto_mode),
-        help="在规则推荐基础上，由模型阅读合同名称区/正文与要点包清单，核定适用业务包（纠正错选、多选、漏选），"
-             "并列出因产品形态/险种不适用而跳过的个别要点；输出须通过引文回验，且 AI 调整后仍须人工确认。"
-             "仅「自动识别」选包方式生效，模型不可用时自动退回规则结果。",
+        disabled=(not use_llm) or (not auto_mode) or auto_offline,
+        help="自动选包方式选择“大模型通读合同内容”时生效：模型通读合同正文全文（含标题、当事人、责任/借款/信用卡等条款），"
+             "从 12 个要点包目录中选择适用业务包并标出不适用要点；quote 必须逐字回验原文。长合同超上下文时按段通读后再汇总。"
+             "若需原版离线规则选包，请切换上方「自动选包方式 → 离线规则匹配（原版）」。",
     )
     ai_review_on = st.toggle(
         "AI 复核规则结论（降低误报）",
@@ -483,14 +511,15 @@ with st.sidebar:
              "全部失败或明显退化时自动回退规则切分并在结果中说明。"
              "开启后每份合同会增加若干次模型调用（耗时随行数增长）；关闭后条款识别仅用规则。",
     )
-    ai_select_eff = bool(use_llm and auto_mode and ai_select_on)
+    ai_select_eff = bool(use_llm and auto_mode and ai_select_on and not auto_offline)
     ai_review_eff = bool(use_llm and ai_review_on)
     ai_recheck_eff = bool(use_llm and ai_recheck_on)
     ai_advice_eff = bool(use_llm and ai_advice_on)
     clause_llm_eff = bool(use_llm and clause_llm_on)
     if use_llm:
         st.caption(
-            "AI 增强：" + ("参与选包（生效）" if ai_select_eff else "参与选包（手动模式下不生效）")
+            "AI 增强：" + ("大模型读合同选包（生效）" if ai_select_eff else
+                           ("离线规则选包（原版）" if auto_offline else "大模型选包（未开启/不生效）"))
             + (" · 规则结论复核" if ai_review_eff else " · 规则结论复核（关）")
             + (" · 通过项反查" if ai_recheck_eff else " · 通过项反查（关）")
             + (" · 人工项预审" if ai_advice_eff else " · 人工项预审（关）")
@@ -509,13 +538,19 @@ with st.sidebar:
             cfg_save_llm(api_key, base_url, model, ai_select_on, ai_review_on, ai_recheck_on, ai_advice_on,
                          clause_llm_on)
             st.success("已保存到 config.yaml")
+            if isinstance((cfg["llm"] or {}).get("providers"), list) and any(bool(x) for x in (cfg["llm"] or {}).get("providers")):
+                st.info("注意：config.yaml 仍包含 llm.providers，保存的 API Key 仅在 providers 全部不可用时作为兜底生效；"
+                        "如需固定使用本次保存的单段配置，请删除 llm.providers 整段。")
         if c_test.button("测试 API 连接", use_container_width=True, key="test_llm_btn",
                          help="向当前 Base URL 发送一次最小请求（max_tokens=5，不发送合同内容），"
                               "验证 API 地址、Key 与模型名是否可用"):
-            _tc_client = _make_llm(True, cfg["llm"], api_key, base_url, model)
+            _tc_client, _tc_info = _make_llm_ex(True, cfg["llm"], api_key, base_url, model)
             if _tc_client is None:
-                st.warning("请先填写 API Key（或配置 llm.providers / 环境变量 LLM_API_KEY）再测试连接。")
+                st.warning(_tc_info.get("diag")
+                           or "请先填写 API Key（或配置 llm.providers / 环境变量 LLM_API_KEY）再测试连接。")
             else:
+                if _tc_info.get("diag"):
+                    st.info(_tc_info["diag"])
                 with st.spinner("正在测试 API 连接…"):
                     try:
                         _tc = _tc_client.test_connection()
@@ -527,6 +562,12 @@ with st.sidebar:
                     st.error(f"连接失败：{_tc.get('message')}")
                 if _tc.get("endpoint"):
                     st.caption(f"测试地址：{_tc['endpoint']}（本次测试不保存配置；如需长期生效请点「保存到本机配置」）")
+    _sb_llm, _sb_info = _make_llm_ex(use_llm, cfg["llm"], api_key, base_url, model)
+    if use_llm and _sb_info.get("diag"):
+        if _sb_info.get("fallback"):
+            st.info("界面 API Key 兜底生效：" + _sb_info["diag"])
+        else:
+            st.warning(_sb_info["diag"])
     st.markdown("---")
     ocr_state = engine_status()
     st.caption(
@@ -569,24 +610,28 @@ with tab_run:
     # ---- 自动模式：上传即识别 → 逐份结果卡（选包可增删；低置信/非合同须确认）
     auto_ready = True
     llm_aux = _make_llm(use_llm, cfg["llm"], api_key, base_url, model)
-    llm_tag = (f"{llm_aux.identity()}|sel{int(ai_select_eff)}|{AI_ROUTE_VERSION}" if llm_aux is not None else "off")
+    llm_tag = (f"{llm_aux.identity()}|sel{int(ai_select_eff)}|off{int(auto_offline)}|{AI_ROUTE_VERSION}"
+               if llm_aux is not None else f"off|off{int(auto_offline)}")
     if auto_mode and uploaded:
-        if ai_select_eff:
-            st.markdown("#### ① 识别与选包（AI 参与，逐份确认）")
-            st.caption("规则识别看名称区 + 正文词频；AI 再读名称区/正文摘录与要点包清单核定业务包（纠正错选/多选/漏选），"
-                       "并标出因产品形态/险种不适用而跳过的要点。AI 调整后置信度降为「中」，须勾选确认后才会审查；"
-                       "引文回验不通过或模型不可用时自动退回规则结果。")
+        if auto_offline:
+            st.markdown("#### ① 识别与选包（离线规则匹配 · 原版，逐份确认）")
+            st.caption("使用原版离线规则自动选包：门控 → 名称区命中 / 正文词频 → 领域通用包 + 业务包；"
+                       "审查前按文件内容过滤要点包；不调用大模型，可完全离线运行。")
+        elif ai_select_eff:
+            st.markdown("#### ① 识别与选包（大模型通读合同内容，逐份确认）")
+            st.caption("由大模型直接阅读合同正文全文（超长合同按段通读后汇总）选择要点包，并标出因产品形态/险种不适用而跳过的要点；"
+                       "模型失败/引文回验不过时不回退规则，需重试或手动指定，或切到「离线规则匹配（原版）」。")
         else:
-            st.markdown("#### ① 识别与选包（逐份确认）")
-            st.caption("规则识别只看文档开头名称区（PDF 取首页文本，Word 取开头文本；先剥离机构名）+ 正文词频佐证；"
-                       "低置信 / 非合同 / 混合类型不预选业务包，须人工点选并勾选确认。"
-                       "（侧栏开启“AI 参与选包与适用性判断”可让模型复核选包）"
-                       "审查前还会按文件内容复核要点包：错域（如银行合同带保险通用包）或内容未体现的类型包会被剔除，并在结果卡列明原因。")
+            st.markdown("#### ① 识别与选包（需手动指定）")
+            st.caption("自动选包由大模型读取合同内容完成；当前未启用大模型或已关闭选包开关，自动选包不可用。"
+                       "请启用大模型、切换「自动选包方式 → 离线规则匹配（原版）」，或切换侧栏「选包方式 → 手动指定」。")
+            st.warning("未启用/未开启大模型选包：不会使用离线匹配兜底，请在下方逐份手动选择要点包并勾选确认。")
         _seen_ids = {}
         for uf in uploaded:
             cph = st.empty()
             _base, res = _classify_upload(
-                uf, dpi, force_ocr, llm_aux, llm_tag, ai_select_eff,
+                uf, dpi, force_ocr, None if auto_offline else (llm_aux if ai_select_eff else None),
+                llm_tag, (not auto_offline), offline_auto=auto_offline,
                 progress=lambda done, total, msg, _n=uf.name: cph.info(
                     f"识别中：{_n}｜{msg}" + (f"（{done}/{total}）" if total > 1 else "")))
             cph.empty()
@@ -632,9 +677,10 @@ with tab_run:
                 if ai_info:
                     if ai_info.get("ok"):
                         ai_packs = "、".join(stem_label.get(p, p) for p in (ai_info.get("packs") or [])) or "仅通用包"
-                        chg = "已调整，须确认" if ai_info.get("changed") else "与规则一致"
+                        _mode_txt = (f"分段通读全文 {ai_info.get('chunks', 1)} 段"
+                                     if ai_info.get("mode") == "chunked" else "通读合同全文")
                         ev_tip = f" ｜ 依据：{str(ai_info.get('evidence') or '')[:60]}" if ai_info.get("evidence") else ""
-                        st.caption(f"AI 选包（{chg}）：{ai_packs} ｜ {ai_info.get('reason') or '—'}{ev_tip}")
+                        st.caption(f"大模型选包（{_mode_txt}）：{ai_packs} ｜ {ai_info.get('reason') or '—'}{ev_tip}")
                         sk = res.skip_checkpoints or []
                         if sk:
                             meta_sk = _cp_meta()
@@ -655,7 +701,8 @@ with tab_run:
                                            + "）；未经人工确认前不生效，将由规则重新判定。")
                                 st.checkbox("我已核对理由，确认跳过上述红线/高等级要点", key=f"skip_ok_{h}")
                     else:
-                        st.caption(f"AI 选包未采纳：{ai_info.get('error') or '模型未返回有效结果'}（已退回规则结果）")
+                        st.warning(f"大模型选包失败：{ai_info.get('error') or '模型未返回有效结果'}"
+                                   "（未回退离线匹配；请检查模型配置后重试，或在下方手动选择要点包并勾选确认）")
                 alts = res.alternatives or []
                 if alts and res.needs_confirm:
                     st.caption("候选（点击填入「通用包 + 该业务包」）：")
@@ -730,8 +777,11 @@ with tab_run:
                                 f"识别中：{_n}｜{msg}" + (f"（{done}/{total}）" if total > 1 else "")))
                     finally:
                         ph0.empty()
-                    res0 = classify_loaded(doc0, llm=llm_aux, ai_select=ai_select_eff)
-                    files0 = list(res0.packs) or [f for f in ("common.yaml", "critical_illness.yaml") if f in pack_map]
+                    if auto_offline:
+                        res0 = classify_loaded(doc0, llm=None, ai_select=False)
+                    else:
+                        res0 = classify_loaded(doc0, llm=llm_aux if ai_select_eff else None, ai_select=True)
+                    files0 = list(res0.packs)
                     plans.append({"name": nm, "path": p, "files": files0, "route": res0,
                                   "skip": _skip_map_for(res0), "doc": doc0,
                                   "source": res0.source if files0 == list(res0.packs) else "manual"})
@@ -742,8 +792,11 @@ with tab_run:
             p = os.path.join(docx_dir, nm)
             if auto_mode:
                 doc0 = load_document(p)
-                res0 = classify_loaded(doc0, llm=llm_aux, ai_select=ai_select_eff)
-                files0 = list(res0.packs) or [f for f in ("bank_general.yaml", "bank_loan.yaml") if f in pack_map]
+                if auto_offline:
+                    res0 = classify_loaded(doc0, llm=None, ai_select=False)
+                else:
+                    res0 = classify_loaded(doc0, llm=llm_aux if ai_select_eff else None, ai_select=True)
+                files0 = list(res0.packs)
                 plans.append({"name": nm, "path": p, "files": files0, "route": res0,
                               "skip": {x["id"]: x.get("reason", "") for x in (res0.skip_checkpoints or [])},
                               "doc": doc0,
@@ -780,9 +833,10 @@ with tab_run:
         elif any(not p["files"] for p in plans):
             st.warning("存在未选择任何要点包的文件，请先完成选包。")
         else:
-            llm = _make_llm(use_llm, cfg["llm"], api_key or "", base_url, model) if use_llm else None
+            llm, _run_llm_info = _make_llm_ex(use_llm, cfg["llm"], api_key or "", base_url, model) if use_llm else (None, {})
             if use_llm and llm is None:
-                st.info("未配置可用的模型（API Key / llm.providers / 环境变量均不可用），本次仅运行规则引擎。")
+                st.info(_run_llm_info.get("diag")
+                        or "未配置可用的模型（API Key / llm.providers / 环境变量均不可用），本次仅运行规则引擎。")
 
             rb = st.session_state.get("results_by_channel")
             if not isinstance(rb, dict):
@@ -820,7 +874,8 @@ with tab_run:
                                        ai_advice=bool(llm and llm.enabled and ai_advice_eff),
                                        skip_checkpoints=plan.get("skip"),
                                        doc=plan.get("doc"), progress=_on_ocr,
-                                       batch=cfg.get("batch"), clause_llm=clause_llm_eff)
+                                       batch=cfg.get("batch"), clause_llm=clause_llm_eff,
+                                       content_filter=(not auto_mode) or auto_offline)
                 except Exception as exc:  # 单文件失败不中断其他文件
                     failures.append({"file": name, "stage": "解析 / 审查",
                                      "error": f"{type(exc).__name__}: {exc}"})
@@ -1392,9 +1447,10 @@ with tab_pack:
             if not use_llm:
                 st.warning("请先在侧栏开启“启用语义审查”并配置可用模型。")
             else:
-                _ext_llm = _make_llm(use_llm, cfg["llm"], api_key, base_url, model)
+                _ext_llm, _ext_info = _make_llm_ex(use_llm, cfg["llm"], api_key, base_url, model)
                 if _ext_llm is None:
-                    st.warning("大模型客户端不可用：请检查 API Key / Base URL / 模型名。")
+                    st.warning(_ext_info.get("diag")
+                               or "大模型客户端不可用：请检查 API Key / Base URL / 模型名。")
                 else:
                     with st.spinner("正在提炼要点草案（引文回验）…"):
                         try:
@@ -1569,22 +1625,23 @@ with tab_about:
 **工作流**：选择通道（PDF / 图片 或 Word）→ 上传 → 自动识别合同类型并推荐要点包（逐份确认，可改选；也可在侧栏切到「手动指定」）→ 解析（PDF 判字层/扫描件；DOCX 还原段落/表格/编号）
 → 条款切分（章—条结构，保留锚点：PDF 页码+坐标，DOCX 段落号+字符区间）→ 逐要点判定（规则 + 要点 `applies_to` 适用性矩阵 + 可选 AI 复核/反查/预审）→ 结论锚定原文 + 标注依据 → 人工复核（可采纳/驳回 AI 预审建议）→ 导出。
 
-**类型识别与自动选包**（`core/classify.py` + `data/contract_types.yaml`）
-1. 门控：先判断是不是合同（自指词密度与占比）；判例、监管文书、费率公告等不推荐包，需手动选。
-2. 判域：首页名称区命中保险/银行类型模式；无命中时按域特征词（≥3 种且 ≥2× 次域）。双域 → 混合，不自动组合。
-3. 类型：名称区优先（最右中心词为主类型，可带附加类型），正文词频只做排序、冲突检测与兜底；借款合同含独立担保专章才追加担保包。
-4. 不硬猜：低置信 / 非合同 / 混合 / 未知 → 不预选业务包，必须人工点选并确认后才能开始审查。
-5. 意见书与台账记录合同类型、置信度、识别方式（规则 / 规则+AI / 人工改选）。
+**自动选包 = 大模型通读合同内容**（`core/classify.py::llm_select_packs`）
+1. 自动模式（推荐）默认由大模型通读合同正文全文（剔除目录页/置顶摘要）与 12 个要点包目录选包，输出 gate（合同/非合同）、domain（保险/银行）、业务包（0–3 个）及“不适用要点”清单；如偏好原版，可在侧栏「自动选包方式 → 离线规则匹配（原版）」恢复离线词表/名称区/正文词频匹配（不调用模型）+ 内容过滤；
+2. 模型必须给出逐字摘自合同正文的 evidence 并回验；packs 只能是目录内业务包，通用包由系统按模型判定领域自动附带；
+3. 超长合同按段切分后逐段由模型通读（每段均带原文引文），再汇总分段结果做最终选包；
+4. 模型未启用/调用失败/输出非法或引文回验失败：**不退回离线匹配**，结果标为 `gate=存疑`、无要点包，需重试或切换「手动指定」并人工勾选确认；
+5. 界面/CLI 结果标注「大模型选包（通读合同内容）」及选包理由/原文依据；旧规则分类器 `classify_document/classify_text` 仅保留作离线评测与历史兼容，不参与自动选包。
+6. 手动指定模式仍由人工选包，审查前可选用规则做内容一致性提示（不改变人工选择）；离线规则自动模式与手动模式均可在完全离线环境下运行。
 
-**按文件内容筛选要点包（`core.classify.content_pack_filter`）**
+**按文件内容筛选要点包（`core.classify.content_pack_filter`，仅手动选包/旧兼容路径）**
 
-1. 不论要点包来自自动推荐、AI 调整、手动改选、CLI `--packs` 还是平台插件（`run_audit_file(content_filter=True)`，默认开启），审查前都会用同一套内容判定（门控 → 判域 → 名称命中 / 正文词频）逐个复核所选要点包；
+1. 大模型通读合同选包（自动模式）不再用离线内容匹配筛选；该过滤只作用于手动指定要点包 / CLI `--packs` 路径（`run_audit_file(content_filter=True)`）：审查前用规则内容判定（门控 → 判域 → 名称命中 / 正文词频）逐个复核所选要点包；
 2. 通用包只保留与文件所属领域一致的包（银行合同剔除保险通用包 `common`，保险合同剔除 `bank_general`；混合领域两者都保留）；业务包只保留分类器按内容选中的包与正文候选，错域业务包、同域但名称未命中且正文词频不在候选内的业务包会被剔除，原因写明领域特征与正文词频分；
 3. 剔除结果不静默：结果卡、意见书 Markdown / DOCX 元信息表（“按内容过滤要点包”）、CLI 输出都会列明包名、文件名与原因；`meta.packs` 重写为实际参与的包；若所选包**全部**与内容不符，该文件报错跳过（不产出空报告）；正文无具体类型线索（T-08）时只校验领域，同域业务包尊重人工选择；非合同 / 文本不足 / 领域未知不做筛选；
 4. 需要兼容旧行为时关闭：管线 `run_audit_file(..., content_filter=False)`、CLI `--no-content-filter`。
 
 **AI 增强（侧栏「大模型（可选）」里的五个开关，默认开；关闭后退回纯规则）**
-- **AI 参与选包与适用性判断**（仅「自动识别」模式生效）：把名称区、正文摘录与全部要点包目录（业务包定义 + 要点标题）交给模型，在规则结果基础上核定适用业务包（可纠正错选、多选、漏选，如车险只选 `auto` 不再带财产包；借记卡章程/开户协议只带 `bank_general`），并可列出**因产品形态/险种不适用而跳过的个别要点**。输出必须通过校验：包 id 必须在目录内、跳过要点必须属于最终选中包、`evidence` 必须逐字来自名称区/正文摘录；任一失败或模型不可用 → 自动退回规则结果。AI 结论与规则不一致时置信度降为「中」并**必须人工确认**后才开始审查。跳过清单在识别区与结果卡单列，可逐条取消；红线/高等级要点须单独勾选确认才跳过，选包结果按「文件哈希 + 模型 + 提示词版本」缓存。
+- **由大模型读取合同内容选包（自动模式唯一选包方式）**：把合同正文全文（剔除目录页/置顶摘要）与全部要点包目录交给模型通读，输出 gate/domain/业务包/不适用要点/理由/原文引文。输出校验：包 id 必须在目录内、跳过要点必须属于最终选中包且属于领域通用包或业务包、`evidence` 必须逐字来自合同正文；超长合同按段逐段模型通读再汇总。模型不可用/失败/引文失败时**不回退离线规则匹配**，标为存疑并要求重试或手动指定。跳过清单在结果卡单列可逐条取消；红线/高等级要点须单独勾选确认才跳过；选包缓存 key 含文件哈希+模型+提示词版本。
 - **AI 复核规则结论（降低误报）**：对规则引擎判出的「不合规 / 疑似缺失」逐条（分批并发）交给模型对照原文复核。只有模型判「误报」并给出可回验原文时才改判为 通过 / 不适用 / 需人工确认（numeric 还必须在原文回验数值后由系统重算是否满足要求；`highlight` 无法从文字确认显著性时不得改判），否则维持原结论；引文无法在原文定位一律不采信。改判条数写入结果卡与意见书；被改判的条目保留原规则结论与 AI 理由，可追溯。
 - **AI 反查规则通过项（降低漏报）**：对红线/高等级且规则判「通过」的可机检要点（numeric / keyword_absent / pair_conflict）做反向抽检。只有逐字引文回验 + 方法要件校验通过才升级：numeric 须引文含该数值且按 op/limit 重算确实不满足；keyword_absent 须引文含被禁原词；pair_conflict 须引文同时含互斥 A/B 双方。高等级改判「不合规」，红线项只转「需人工确认」。
 - **AI 预审需人工确认项**：对最终仍为「需人工确认」的要点（不含排版显著性/数值类）生成「建议状态 + 置信度 + 原文引文 + 理由」，**不自动生效**；结果卡逐条「采纳建议 / 驳回建议」，采纳后改判并刷新指标、意见书、台账与批注版；引文回验不通过的建议直接丢弃。

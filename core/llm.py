@@ -13,7 +13,7 @@ import json
 import os
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
@@ -34,6 +34,31 @@ from .llm_router import (
 def _schema_items(p: Any) -> bool:
     return (isinstance(p, dict) and isinstance(p.get("items"), list)
             and all(isinstance(x, dict) for x in p.get("items") or []))
+
+
+def provider_problems(client: "LLMClient") -> List[str]:
+    """列出一个已构造客户端里不可用 provider 的具体缺项（用于界面/CLI 诊断）。"""
+    out: List[str] = []
+    try:
+        infos = client.providers_info()
+    except Exception:
+        return out
+    for p in infos:
+        if p.get("configured"):
+            continue
+        name = p.get("name") or "?"
+        if not p.get("available"):
+            out.append(f"{name} 不可用（{p.get('unavailable_reason') or '原因未知'}）")
+            continue
+        miss = []
+        if not p.get("endpoint"):
+            miss.append("Base URL")
+        if not p.get("model"):
+            miss.append("模型名")
+        if not miss:
+            miss.append("API Key（或 api_key_env 指向的环境变量未设置）")
+        out.append(f"{name} 缺少 " + "、".join(miss))
+    return out
 
 
 class LLMClient:
@@ -94,6 +119,94 @@ class LLMClient:
                     provider: Optional[str] = None, timeout: int = 90) -> "LLMClient":
         """按配置段构建（支持多 provider、LLM_* env 优先、LLM_MOCK=1）。"""
         return cls(config=llm_cfg or {}, provider=provider, timeout=timeout)
+
+    @classmethod
+    def from_ui_or_providers(cls, llm_cfg: Optional[Dict[str, Any]] = None,
+                             api_key: str = "", base_url: str = "", model: str = ""
+                             ) -> Tuple[Optional["LLMClient"], Dict[str, Any]]:
+        """构造客户端并返回诊断信息：llm.providers 不可用时，用界面填写的 API Key 兜底为单段配置。
+
+        规则（界面/CLI 共用）：
+        1. llm.providers 存在且至少一个可用 → 使用 providers（界面字段不参与）；
+        2. providers 存在但都不可用（示例占位符 / api_key_env 未设置等）且界面填了 API Key →
+           用界面 API Key、Base URL、模型名按单段配置兜底；info["fallback"]=True，diag 说明原因；
+        3. providers 存在、都不可用、界面也没填 Key → (None, info)，diag 写明各 provider 缺项，
+           并说明「存在 providers 时界面 Key 不生效」及修复方式；
+        4. 无 providers → 使用界面字段构造单段客户端（原行为）。
+        返回 (client|None, info)；info 字段：mode(providers|ui_fallback|single|none)、fallback、
+        providers_present、problems、diag。
+        """
+        info: Dict[str, Any] = {"mode": "none", "fallback": False, "providers_present": False,
+                                "problems": [], "diag": ""}
+        cfg = dict(llm_cfg or {})
+        prov_list = cfg.get("providers")
+        has_providers = isinstance(prov_list, list) and any(bool(x) for x in prov_list)
+        info["providers_present"] = has_providers
+        ui_key = str(api_key or "").strip()
+        ui_base = str(base_url or "").strip()
+        ui_model = str(model or "").strip()
+
+        if has_providers:
+            cli: Optional["LLMClient"] = None
+            try:
+                cli = cls.from_config(cfg)
+            except Exception as exc:
+                info["problems"].append(f"providers 配置解析失败：{type(exc).__name__}: {exc}")
+            if cli is not None and cli.enabled:
+                info["mode"] = "providers"
+                return cli, info
+            problems = list(info["problems"])
+            if cli is not None and not problems:
+                problems = provider_problems(cli)
+            info["problems"] = problems
+            prob_txt = "；".join(problems) or "没有可用 provider"
+
+            if ui_key:
+                fb = {k: v for k, v in cfg.items() if k not in ("providers", "fallback")}
+                fb["api_key"] = ui_key
+                if ui_base:
+                    fb["base_url"] = ui_base
+                if ui_model:
+                    fb["model"] = ui_model
+                fb["active"] = "ui_fallback"
+                try:
+                    cli2 = cls.from_config(fb)
+                except Exception as exc:
+                    info["diag"] = (f"config.yaml 的 llm.providers 无可用端点（{prob_txt}），"
+                                    f"界面 API Key 兜底失败：{type(exc).__name__}: {exc}")
+                    return None, info
+                if cli2 is not None and cli2.enabled:
+                    info["mode"] = "ui_fallback"
+                    info["fallback"] = True
+                    info["diag"] = (
+                        f"config.yaml 的 llm.providers 无可用端点（{prob_txt}）；"
+                        f"已改用界面填写的 API Key（Base URL：{cli2.base_url}，模型：{cli2.model}）按单段配置兜底运行。"
+                        "如需固定生效，请删除 config.yaml 中 llm.providers 整段（改为单段 api_key/base_url/model），"
+                        "或在 providers 中配置真实可用端点与实际密钥/环境变量。"
+                    )
+                    return cli2, info
+                info["diag"] = (f"config.yaml 的 llm.providers 无可用端点（{prob_txt}），"
+                                "界面 API Key 兜底仍不可用（请检查 Base URL 与模型名）。")
+                return None, info
+
+            info["diag"] = (
+                f"config.yaml 的 llm.providers 无可用端点（{prob_txt}），界面也未填写 API Key。"
+                "存在 llm.providers 时程序优先读 providers，界面 API Key 不会生效；"
+                "请在界面填写 API Key 后重试（将自动走界面 Key 兜底），或删除 config.yaml 中 llm.providers 整段改为单段配置，"
+                "或在 providers 中配置真实密钥 / 设置对应 api_key_env 环境变量。"
+            )
+            return None, info
+
+        # 无 providers：界面单段字段（原行为）
+        cli3: Optional["LLMClient"] = None
+        try:
+            cli3 = cls(api_key=ui_key, base_url=base_url or "", model=model or "")
+        except Exception:
+            cli3 = None
+        if cli3 is not None and cli3.enabled:
+            info["mode"] = "single"
+            return cli3, info
+        return None, info
 
     # ------------------------------------------------------------------ 状态/探测
     @property

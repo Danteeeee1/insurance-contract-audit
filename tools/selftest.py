@@ -1916,6 +1916,10 @@ try:
     _tg = [t for t in _at.toggle if t.label == "启用语义审查"][0]
     _tg.set_value(False).run()  # 强制离线，避免本机 config.yaml 的真实模型配置影响断言
     _at.radio(key="doc_channel").set_value("Word 文档通道（DOCX）").run()
+    # 自动选包已改为“大模型通读合同内容”：离线测试改用手动指定要点包
+    [r for r in _at.radio if r.label == "选包方式"][0].set_value("手动指定").run()
+    [m for m in _at.multiselect if m.label == "适用要点包"][0].set_value(
+        ["bank_general.yaml", "bank_loan.yaml"]).run()
     _btn = [b for b in _at.button if "DOCX 样例试跑" in b.label][0]
     _btn.click().run()
     _dls = [d.proto.label for d in _at.get("download_button") if d.proto.label[:1] in "①②③④"]
@@ -1946,6 +1950,8 @@ try:
 
     # 21.6 PDF 通道四按钮（批注版 PDF）
     _at.radio(key="doc_channel").set_value("PDF / 图片通道（批注版 PDF）").run()
+    [m for m in _at.multiselect if m.label == "适用要点包"][0].set_value(
+        ["common.yaml", "critical_illness.yaml"]).run()
     _btn3 = [b for b in _at.button if b.label == "用内置样例试跑"][0]
     _btn3.click().run()
     _dls_pdf = [d.proto.label for d in _at.get("download_button") if d.proto.label[:1] in "①②③④"]
@@ -2040,18 +2046,25 @@ try:
           and "packs_dropped" not in _t22_off["meta"],
           "content_filter=False 可关闭筛选（27 条 common 要点原样审查）")
 
-    # AI 选包结果同样按内容复核：误加同域但内容未体现的业务包会被剔除
+    # 自动选包 = 大模型通读合同内容选包（不再用离线词频匹配/内容过滤决定选包）；无模型时不回退规则
     _d22_auto = load_document(os.path.join(SAMPLE, "violation_cases", "auto",
                                            "01_沪74民终841号_太保车险2020版条款.pdf"))
     _clear_llm()
-    _t22_ai = _FakeAI(route={"gate": "合同", "domain": "保险", "packs": ["auto", "medical"],
-                             "skip_checkpoints": [], "reason": "测试：误加医疗包",
+    _t22_ai = _FakeAI(route={"gate": "合同", "domain": "保险", "packs": ["auto"],
+                             "skip_checkpoints": [], "reason": "通读条款为机动车辆保险",
                              "evidence": "本保险条款分为主险、附加险"})
     _t22_cai = _pipeline.classify_loaded(_d22_auto, llm=_t22_ai, ai_select=True)
-    check(_t22_cai.packs == ["common.yaml", "auto.yaml"]
-          and "medical" not in (_t22_cai.business_packs or [])
-          and any("按文件内容过滤要点包" in n for n in ((_t22_cai.evidence or {}).get("notes") or [])),
-          f"AI 选包误加同域但内容未体现的 medical 包 → 内容复核剔除，仅保留 common+auto（实际 {_t22_cai.packs}）")
+    _t22_ai_ev = (_t22_cai.evidence or {}).get("ai") or {}
+    check(_t22_cai.packs == ["common.yaml", "auto.yaml"] and _t22_cai.source == "llm"
+          and _t22_ai_ev.get("ok") and _t22_ai_ev.get("mode") == "fulltext"
+          and "content_filter" not in (_t22_cai.evidence or {})
+          and "未使用离线词表/词频匹配" in " ".join((_t22_cai.evidence or {}).get("notes") or []),
+          f"LLM 通读全文选包：直接采信模型 packs（source=llm），不走离线内容匹配过滤（实际 {_t22_cai.source}/{_t22_cai.packs}）")
+    _t22_nollm = _pipeline.classify_loaded(_d22_auto, llm=None, ai_select=True)
+    check(_t22_nollm.gate == "存疑" and not _t22_nollm.packs and _t22_nollm.source == "llm"
+          and not ((_t22_nollm.evidence or {}).get("ai") or {}).get("ok")
+          and any("未回退到离线" in n for n in ((_t22_nollm.evidence or {}).get("notes") or [])),
+          "无大模型时自动选包不可用：gate=存疑/空包，不回退离线规则匹配")
 
     # CLI：打印内容筛选原因 / 全部剔除退出码 2 / --no-content-filter 关闭
     _t22_cli = os.path.join(_t22_tmp, "cli")
@@ -2071,6 +2084,17 @@ try:
                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
     check(_t22_c3.returncode == 0 and "总要点 27" in _t22_c3.stdout,
           "CLI --no-content-filter 关闭筛选后可审查 27 条（兼容旧行为）")
+    _t22_c4 = _sub22.run([sys.executable, os.path.join(_root22, "tools", "run_cli.py"), _t22_02,
+                          "--auto-offline", "--no-llm", "--no-force-ocr", "--out", _t22_cli],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
+    check(_t22_c4.returncode == 1 and "[离线自动选包]" in _t22_c4.stdout
+          and "来源 rule" in _t22_c4.stdout and "总要点 54" in _t22_c4.stdout,
+          "CLI --auto-offline：原版离线规则自动选包可用（无模型，S4-02 识别 bank_loan，54 条）")
+    _t22_c5 = _sub22.run([sys.executable, os.path.join(_root22, "tools", "run_cli.py"), _t22_02,
+                          "--auto", "--auto-offline", "--no-llm", "--out", _t22_cli],
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=_root22)
+    check(_t22_c5.returncode == 2 and "只能二选一" in _t22_c5.stdout,
+          "CLI --auto 与 --auto-offline 互斥（同时给出报错退出 2）")
 
     # 界面（AppTest，手动指定模式）：结果卡提示 + 仅错域包时报未完成文件
     from streamlit.testing.v1 import AppTest as _AppTest22
@@ -2683,6 +2707,45 @@ try:
           "LLM 不可用/失败：逐行规则兜底（rule_fallback），整份回退规则切分并写解析说明")
 finally:
     _s28_h.stop()
+
+# ============================================================ 用例 29：providers 不可用时界面 Key 兜底与诊断
+print()
+print("[用例 29] 模型配置诊断：llm.providers 无可用端点 → 界面 API Key 兜底 / 列出各 provider 缺项")
+from core.llm import LLMClient as _LLM29, provider_problems as _pp29
+
+_cfg_badprov29 = {
+    "enabled": True,
+    "active": "bank_llm",
+    "providers": [{"name": "bank_llm", "base_url": "http://10.0.0.9:8000/v1",
+                   "model": "<接口人给的模型名>", "api_key_env": "BANK_LLM_KEY_NOT_SET_29"}],
+}
+_c29, _i29 = _LLM29.from_ui_or_providers(_cfg_badprov29, api_key="sk-ui-key",
+                                          base_url="https://api.deepseek.com", model="deepseek-chat")
+check(_c29 is not None and _c29.enabled and _i29.get("mode") == "ui_fallback" and _i29.get("fallback")
+      and _c29.api_key == "sk-ui-key" and _c29.model == "deepseek-chat"
+      and "bank_llm" in (_i29.get("diag") or "") and "兜底" in (_i29.get("diag") or ""),
+      "providers 无可用端点 + 界面填 Key → 单段兜底生效（mode=ui_fallback），诊断说明原因")
+
+_n29, _i29n = _LLM29.from_ui_or_providers(_cfg_badprov29, api_key="", base_url="", model="")
+check(_n29 is None and not _i29n.get("fallback") and _i29n.get("problems")
+      and any("bank_llm" in x for x in _i29n["problems"])
+      and "不会生效" in (_i29n.get("diag") or ""),
+      f"providers 无可用端点 + 界面未填 Key → 返回 None，诊断列明缺项并提示界面 Key 不生效（{_i29n.get('problems')}）")
+
+_cfg_goodprov29 = {"enabled": True, "providers": [
+    {"name": "p1", "base_url": "https://api.example.com", "model": "m1", "api_key": "sk-provider"}]}
+_p29, _i29p = _LLM29.from_ui_or_providers(_cfg_goodprov29, api_key="sk-ui-key",
+                                          base_url="https://api.deepseek.com", model="deepseek-chat")
+check(_p29 is not None and _p29.enabled and _i29p.get("mode") == "providers" and not _i29p.get("fallback")
+      and _p29.api_key == "sk-provider" and not _i29p.get("diag"),
+      "providers 有可用端点时仍以 providers 为准（界面 Key 不覆盖，无兜底提示）")
+
+_s29, _i29s = _LLM29.from_ui_or_providers({"enabled": True}, api_key="sk-ui",
+                                          base_url="https://api.deepseek.com", model="deepseek-chat")
+_n29s, _i29ns = _LLM29.from_ui_or_providers({"enabled": True}, api_key="",
+                                            base_url="https://api.deepseek.com", model="deepseek-chat")
+check(_s29 is not None and _i29s.get("mode") == "single" and _n29s is None and not _i29ns.get("diag"),
+      "无 providers 时沿用界面单段字段（原行为）；未填 Key 返回 None（不产生 providers 诊断噪声）")
 
 print()
 if fails:

@@ -25,7 +25,7 @@ from . import batch as batch_mod
 from . import report as report_mod
 from .annotate import annotate_bytes
 from .annotate_docx import annotate_docx
-from .classify import ai_route, classify_document, content_pack_filter, llm_refine
+from .classify import ai_route, classify_document, content_pack_filter, llm_refine, llm_select_packs
 from .clause import parse_clauses
 from .engine import ST_FAIL, ST_MISSING, ST_NA, ST_PASS, ST_REVIEW, run_audit, summarize
 from .loader import IMAGE_EXT, load_document
@@ -72,20 +72,20 @@ def detect_channel(path: str) -> str:
 
 
 def classify_loaded(doc, *, llm=None, ai_select: bool = False):
-    """对已加载的文档做类型识别 → ClassifyResult。
+    """对已加载的文档做选包 → ClassifyResult。
 
-    - 默认纯规则；
-    - llm 可用且 ai_select=True（侧栏“AI 参与选包与适用性判断”）：调用 core.classify.ai_route，
-      由模型在规则基础上核定业务包并标出不适用要点（校验/引文回验失败自动退回规则结果）；
-    - 未开 ai_select 但 llm 可用且规则低置信：保留原有 llm_refine 轻量复核。
+    - ai_select=True（界面/CLI「自动选包」唯一路径）：由大模型通读合同正文全文后选择要点包
+      （core.classify.llm_select_packs；不使用离线词表/词频匹配，失败返回 gate="存疑" / 空包，
+      不回退规则结果，由人工重试或手动指定）；
+    - ai_select=False：离线规则识别（仅供旧评测/门禁基线/工具内部兼容调用，不作为自动审查选包方式）。
     """
+    if ai_select:
+        return llm_select_packs(doc, llm)
     res = classify_document(doc)
     if llm is not None and getattr(llm, "enabled", False):
-        if ai_select:
-            res = ai_route(doc, res, llm)
-        elif res.gate == "合同" and res.confidence == "低":
+        if res.gate == "合同" and res.confidence == "低":
             res = llm_refine(res, (res.evidence or {}).get("zone", ""), llm)
-    # 按文件内容复核要点包（含 AI 调整后的结果）：剔除与内容明显不符的包（错域 / 类型无内容支持）
+    # 离线规则路径保留内容复核（兼容旧口径）；LLM 通读选包路径不再用规则匹配筛选
     if res.gate == "合同" and res.packs:
         kept, dropped, _cinfo = content_pack_filter(doc, res.packs)
         if dropped:
